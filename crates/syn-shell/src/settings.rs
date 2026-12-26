@@ -183,6 +183,8 @@ pub struct Settings {
     pub smooth: bool,
     /// Whether fires, blasts and shots light the streets (`syn_engine::glow`).
     pub glow: bool,
+    /// Whether it is shown what a Persuadertron in hand reaches (`syn_engine::reach`).
+    pub reach: bool,
     /// Whether the game's words are in the port's clearer letters (`syn_engine::letters`).
     pub clear_font: bool,
     /// Whether F10 leaves a mission, or the program, there and then, as in the original.
@@ -208,6 +210,7 @@ impl Default for Settings {
             intro: true,
             smooth: true,
             glow: true,
+            reach: true,
             clear_font: true,
             quick_exit: false,
         }
@@ -230,7 +233,7 @@ impl Settings {
         format!(
             "# Open Syndicate: the options overlay's settings.\n\
              version = {VERSION}\nmaster = {}\nmusic = {}\neffects = {}\ninterface = {}\n\
-             scaling = {}\naspect = {}\nfilter = {}\npointer = {}\nhidden = {}\nfullscreen = {}\ncampaign = {}\nlanguage = {}\nintro = {}\nsmooth = {}\nglow = {}\nclear-font = {}\nquick-exit = {}\n",
+             scaling = {}\naspect = {}\nfilter = {}\npointer = {}\nhidden = {}\nfullscreen = {}\ncampaign = {}\nlanguage = {}\nintro = {}\nsmooth = {}\nglow = {}\nreach = {}\nclear-font = {}\nquick-exit = {}\n",
             self.master,
             self.music,
             self.effects,
@@ -246,6 +249,7 @@ impl Settings {
             self.intro,
             self.smooth,
             self.glow,
+            self.reach,
             self.clear_font,
             self.quick_exit
         )
@@ -283,6 +287,7 @@ impl Settings {
                     "intro" => s.intro = value.parse().ok()?,
                     "smooth" => s.smooth = value.parse().ok()?,
                     "glow" => s.glow = value.parse().ok()?,
+                    "reach" => s.reach = value.parse().ok()?,
                     "clear-font" => s.clear_font = value.parse().ok()?,
                     "quick-exit" => s.quick_exit = value.parse().ok()?,
                     _ => return None,
@@ -445,6 +450,7 @@ mod tests {
             intro: false,
             smooth: false,
             glow: false,
+            reach: false,
             clear_font: false,
             quick_exit: true,
         };

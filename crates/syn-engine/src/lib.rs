@@ -105,6 +105,7 @@ pub mod pointer;
 #[cfg(test)]
 mod pointer_tests;
 mod qsort;
+pub mod reach;
 pub mod report;
 pub mod research;
 pub mod rng;

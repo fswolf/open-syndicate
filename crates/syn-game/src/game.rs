@@ -3,6 +3,7 @@
 //! outermost loop has them (0x101EC), with their sounds. With others it goes
 //! another round (`network`).
 
+mod front;
 mod held;
 mod leaving;
 mod network;
@@ -23,6 +24,7 @@ use syn_engine::{
     command::Button,
     glow::{lit, Light},
     pace::LOOKS,
+    reach::{Hint, Hints},
     view, Edition,
 };
 use syn_formats::{
@@ -37,6 +39,7 @@ use syn_shell::audio::{self, Audio};
 use syn_shell::cursor::Shape;
 use syn_shell::scale;
 use syn_shell::settings::{self, saves_dir, Filter, Hidden, Pointer, Settings};
+use syn_shell::start::Start;
 
 /// The screens' picture; what their code reckons in is twice that.
 const PAGE: (usize, usize) = (320, 200);
@@ -51,6 +54,23 @@ fn glowing(colours: &[[u8; 3]; 256], dots: &[u8], light: &Light) -> Vec<u32> {
     let lit = dots.iter().zip(&light.dots);
     lit.map(|(&c, &light)| all[(c as usize & 15) << 8 | light as usize])
         .collect()
+}
+
+/// The hints put over a picture: each its colour, three parts of four.
+fn hinted(picture: &mut [u32], hints: &Hints) {
+    for (dot, hint) in picture.iter_mut().zip(&hints.dots) {
+        let colour: u32 = match hint {
+            Hint::None => continue,
+            Hint::Edge => 0x5CD8FF,
+            Hint::Comes => 0x54FF54,
+            Hint::NotYet => 0xFFB020,
+        };
+        let part = |shift: u32| {
+            let of = |c: u32| c >> shift & 0xFF;
+            ((3 * of(colour) + of(*dot)) / 4) << shift
+        };
+        *dot = part(16) | part(8) | part(0);
+    }
 }
 
 /// The time of day as the original reads it (DOS function 0x2C), in
@@ -90,14 +110,7 @@ fn name(screen: Screen) -> &'static str {
     }
 }
 
-/// The one of the two games that is not on.
-struct Other {
-    files: Rc<Files>,
-    /// Where it was left, if it has been played since the program began.
-    game: Option<Campaign>,
-}
-
-/// The game that is on, as the settings have it.
+/// The game that is chosen, as the settings have it.
 fn chosen(s: &Settings) -> Edition {
     match s.campaign {
         settings::Campaign::Syndicate => Edition::Syndicate,
@@ -133,8 +146,10 @@ fn setup(files: &Files, language: Language, sound: bool) -> Setup {
 
 pub struct Game {
     files: Rc<Files>,
-    /// The other game, if its files are there.
-    other: Option<Other>,
+    /// The screen one of two games is chosen on, while it is up; all else then waits.
+    start: Option<Start>,
+    /// *American Revolt*'s files, until a game is chosen, if they are there.
+    revolt: Option<Rc<Files>>,
     menu: Menu,
     /// The film before the title, while it plays; all else then waits.
     intro: Option<Show>,
@@ -184,13 +199,10 @@ impl Game {
         let settings = Settings::load();
         let files = Rc::new(Files::load(&dir).context("a mission's files")?);
         // The data disk's, if they are about.
-        let other = syn_formats::revolt_dir(&dir).and_then(|dir| {
+        let revolt = syn_formats::revolt_dir(&dir).and_then(|dir| {
             let files = Files::load_of(&dir, Edition::Revolt);
             let files = files.map_err(|e| eprintln!("no American Revolt: {}: {e}", dir.display()));
-            Some(Other {
-                files: Rc::new(files.ok()?),
-                game: None,
-            })
+            files.ok().map(Rc::new)
         });
         // Without the files, or a device, there is no sound.
         let audio = match (&files.samples, SampleBank::load(&dir, "SOUND-1")) {
@@ -217,21 +229,16 @@ impl Game {
         };
         let sound = audio.as_ref().is_some_and(|a| a.silent.is_none());
         let language = spoken(&settings);
-        // MAIN.EXE runs INTRO.EXE and only looks at its own files after:
-        // without the film's the game begins at its title.
-        let intro = settings
-            .intro
-            .then(|| Show::new(&dir, language, audio.as_ref()))
-            .and_then(|show| show.map_err(|e| eprintln!("no intro: {e:#}")).ok());
         let setup = setup(&files, language, sound);
         let menu =
             Menu::new(setup, Entry::Title, Campaign::start()).context("the screens' sprites")?;
         let mut game = Game {
-            other,
+            start: None,
+            revolt,
             colours: files.palette(1).context("a mission's colours")?,
             files,
             menu,
-            intro,
+            intro: None,
             mission: None,
             loading: false,
             way_in: Entry::Title,
@@ -254,58 +261,8 @@ impl Game {
             slide: slide::Slide::default(),
         };
         game.menu.others = true;
-        game.change();
+        game.begin();
         Ok(game)
-    }
-
-    /// Are there two games to choose from?
-    pub fn both(&self) -> bool {
-        self.other.is_some()
-    }
-
-    /// The other game put on, if it is the one chosen and no mission is on:
-    /// its MAIN.EXE started, at the title — but in the game it was left in,
-    /// should it have been on before.
-    fn change(&mut self) {
-        let wanted = chosen(&self.settings);
-        let busy = self.mission.is_some() || self.loading || self.network.is_some();
-        if wanted == self.files.edition || busy {
-            return;
-        }
-        let Some(other) = &mut self.other else {
-            return;
-        };
-        let was = &self.menu.setup;
-        let setup = setup(&other.files, was.language, was.sound);
-        let game = other.game.take();
-        let game = game.unwrap_or_else(|| Campaign::start_of(wanted));
-        let menu = Menu::new(setup, Entry::Title, game.clone());
-        let (mut menu, colours) = match (menu, other.files.palette(1)) {
-            (Ok(menu), Ok(colours)) => (menu, colours),
-            (menu, colours) => {
-                let why = menu.err().map(|e| e.to_string());
-                let why = why.or(colours.err().map(|e| e.to_string()));
-                eprintln!("the other game does not start: {}", why.unwrap_or_default());
-                other.game = Some(game);
-                return;
-            }
-        };
-        self.down.retain(|k| !k.up);
-        let keys: Vec<u8> = self.down.iter().map(|k| k.byte).collect();
-        menu.hold(&keys, self.held.0, self.held.1);
-        menu.others = true;
-        self.company = None;
-        (self.colours, self.way_in, self.notice) = (colours, Entry::Title, None);
-        let before = std::mem::replace(&mut self.menu, menu);
-        other.game = Some(before.game);
-        std::mem::swap(&mut self.files, &mut other.files);
-        if let (Some(a), Ok(samples)) = (&mut self.audio, &self.files.samples) {
-            if self.intro.is_none() {
-                a.silence();
-                a.tune(-1);
-            }
-            a.mission_bank(samples);
-        }
     }
 
     pub fn in_mission(&self) -> bool {
@@ -388,16 +345,23 @@ impl Game {
             Some((m, picture)) => {
                 self.size = syn_mission::GAME;
                 let colours = if m.lit() { &self.colours.0 } else { &black };
-                let (picture, light) = picture;
+                let (picture, light, hints) = picture;
                 let mut out = match light.filter(|_| m.lit()) {
                     Some(light) => glowing(colours, &picture.pixels, &light),
                     None => painted(colours, &picture.pixels),
                 };
+                if let Some(hints) = hints.filter(|_| m.lit()) {
+                    hinted(&mut out, &hints);
+                }
                 if self.settings.pointer == Pointer::Picture {
                     let pointed = painted(colours, &m.pointed(picture).pixels);
                     m.pointer_at().for_each(|at| out[at] = pointed[at]);
                 }
                 out
+            }
+            None if self.start.is_some() => {
+                let start = self.start.as_ref();
+                start.map_or(Vec::new(), |start| start.picture(&self.settings))
             }
             None => {
                 let page = match &self.intro {
@@ -456,12 +420,14 @@ impl Game {
             return false;
         }
         self.ticks = clock.ticks;
+        if self.start.is_some() {
+            return self.start_turn();
+        }
         let settled = self.settle_leaving();
         if self.leaving.is_some() && !self.networked() {
             // Alone, the mission stands still while it is asked.
             return false;
         }
-        self.change();
         if let Err(why) = self.menu.speak(spoken(&self.settings)) {
             self.notice = Some(format!("The language does not change: {why}."));
         }
@@ -605,6 +571,7 @@ impl Game {
         m.show_hidden = self.settings.hidden == Hidden::Shown;
         m.clear_font = self.settings.clear_font;
         m.lights = self.settings.glow;
+        m.reach = self.settings.reach;
         m.world.words.language = self.menu.setup.language;
         let step = if self.network.is_some() {
             self.network_step(clock)
@@ -787,6 +754,7 @@ mod tests {
             let mut game = Game::new(syn_formats::data_dir_for_tests()?).unwrap();
             // No sounds, whatever the machine has.
             (game.audio, game.menu.setup.sound) = (None, false);
+            game.play(Edition::Syndicate);
             game.intro = None;
             let now = Clock::default();
             Some(Run { game, now })

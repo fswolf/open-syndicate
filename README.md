@@ -25,7 +25,7 @@
 > **No game data is included.** You need your own copy of Syndicate. Open Syndicate replaces the
 > game's program, not its world: every map, agent, sound and briefing comes from your copy.
 
-> **0.7.1 is an early test release.** The whole game is in, and its rules have been checked at length
+> **0.7.2 is an early test release.** The whole game is in, and its rules have been checked at length
 > against the original, but few people have played it through yet, and the Windows and macOS builds
 > have been compiled but not played. Save often, and please [report what goes wrong](../../issues).
 
@@ -81,7 +81,8 @@ that vanishes the moment it walks indoors. Open Syndicate runs the game natively
 2. **Point it at your game.** Either works:
    - put your copy's folder, named `syndicate`, next to the program;
    - or just run it. If it can't find the game it asks for the folder, and remembers it.
-3. **Play.** **F12** opens the options at any time.
+3. **Play.** If you have *American Revolt* too, you first pick [which of the two](#american-revolt).
+   **F12** opens the options at any time.
 
 The folder it needs is the one called `DATA` with `HSPR-0.DAT`, `HBLK01.DAT` and `GAME01.DAT` in it.
 Pointing at any folder up to four levels above is fine. Developed with the *Syndicate Plus* CD and
@@ -92,9 +93,13 @@ GOG's copy; if yours isn't found, please [say so](../../issues).
 The data disk has a `DATA` folder of its own (`DATADISK/DATA` in *Syndicate Plus*). Leave it near the
 first game's and it's found by itself; if it lies somewhere else, set `SYNDICATE_REVOLT_DATA` to it.
 
-Then **F12 → Game → Campaign** picks which of the two you play. Change it between missions and the
-other one starts from its title; the one you leave is kept as it was until you close the program,
-so save it first if you're not coming back. In a mission the change waits until you're out of it.
+With both there, the game starts as *Syndicate Plus* did: pick one of the two on a split screen, with
+the arrow keys and **Enter** or a click. The language is on the same screen. To change over, close the
+game and start it again; each has saved games of its own.
+
+<p align="center">
+  <img src="docs/screenshots/start.png" width="800" alt="The start screen: Syndicate lit on the left, American Revolt dark on the right, five languages below">
+</p>
 
 It's meant for people who have finished the first game, and it's as hard as they say: you begin with
 agents fully built and nearly everything researched, and you'll want it. Two things are new, both to
@@ -202,7 +207,7 @@ On a Mac or a laptop, the F keys may need **Fn**.
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="docs/screenshots/options-video.png" alt="The options' Video page: scaling, aspect, filter, mouse pointer, hidden agents, the glow of fires, fullscreen"><br><sub>Video</sub></td>
+    <td width="50%" align="center"><img src="docs/screenshots/options-video.png" alt="The options' Video page: scaling, aspect, filter, mouse pointer, hidden agents, the glow of fires, the Persuadertron's range, fullscreen"><br><sub>Video</sub></td>
     <td width="50%" align="center"><img src="docs/screenshots/options-audio.png" alt="The options' Audio page: master volume, music, sound effects, interface sounds"><br><sub>Audio</sub></td>
   </tr>
 </table>
@@ -214,8 +219,10 @@ On a Mac or a laptop, the F keys may need **Fn**.
 - **Fire and blast glow:** flames, explosions and gunfire light the ground, the walls and the people
   round them, and what is behind a wall stays dark. Off, nothing gives light, as in 1993. With the
   heavier guns there is some flashing.
-- **Campaign:** *Syndicate* or *American Revolt*, if you have it.
-- **Language:** English, French, Italian, German or Spanish: the menus, the briefings, the messages
+- **Persuadertron range:** with one in hand, dashes on the ground show how far it reaches. People near
+  it are outlined: green if they'll join you, orange if you don't have enough followers for them yet.
+  Off, you find out as in 1993, by trying.
+- **Language** (also on the start screen, if you have both games): English, French, Italian, German or Spanish: the menus, the briefings, the messages
   in a mission and the intro's captions. It changes at once, wherever you are, except for the intro,
   which speaks the new one the next time you start the game. German is the words only: the fire, the
   blood and the screams that were cut from the German version stay in.
@@ -299,7 +306,7 @@ been compared with the original far more than it has been played, so reports are
 <details>
 <summary><b>Where it deliberately differs from the original</b></summary>
 
-- See-through buildings, smooth movement, the glow of fires, the clearer font, and the pointer and highlights that follow the mouse at
+- See-through buildings, smooth movement, the glow of fires, the Persuadertron's range, the clearer font, and the pointer and highlights that follow the mouse at
   once. All of them can be turned off.
 - The options (F12), and the picture's scaling.
 - **F10**, the original's instant way out, does nothing unless you turn it on.
@@ -350,7 +357,7 @@ cargo run --release -p syn-game -- ~/Games/syndicate   # or give it the folder
 Without sound: `cargo run --release -p syn-game --no-default-features`.
 
 **Packages.** Every push to `main` builds the Linux, Windows and macOS packages on GitHub Actions
-(download them from the run's page), and pushing a tag like `v0.7.1` publishes them as a release.
+(download them from the run's page), and pushing a tag like `v0.7.2` publishes them as a release.
 To make them on your own Linux machine:
 
 ```sh

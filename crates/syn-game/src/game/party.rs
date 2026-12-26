@@ -336,10 +336,10 @@ fn told(why: &Why) -> String {
                 env!("CARGO_PKG_VERSION")
             ),
             No::Campaign { revolt: true } => {
-                "They play American Revolt: change to it in F12, Game, Campaign.".into()
+                "They play American Revolt: choose it when Open Syndicate starts.".into()
             }
             No::Campaign { revolt: false } => {
-                "They play Syndicate: change to it in F12, Game, Campaign.".into()
+                "They play Syndicate: choose it when Open Syndicate starts.".into()
             }
             No::Together(true) => {
                 "They play a campaign together: join from F12, Game, Co-op.".into()

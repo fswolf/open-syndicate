@@ -5,9 +5,7 @@
 //! Where everything is comes from one reckoning (`Layout`), which the
 //! drawing and the mouse both go by.
 
-use crate::settings::{
-    Aspect, Campaign, Choice, Filter, Hidden, Language, Pointer, Scaling, Settings,
-};
+use crate::settings::{Aspect, Choice, Filter, Hidden, Language, Pointer, Scaling, Settings};
 use crate::text::{mix, Font};
 
 /// A place in the window, in pixels.
@@ -63,8 +61,8 @@ pub enum Item {
     Pointer,
     Hidden,
     Glow,
+    Reach,
     Fullscreen,
-    Campaign,
     Language,
     Intro,
     Smooth,
@@ -121,8 +119,8 @@ const STEP: isize = 5;
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
 impl Page {
-    /// The lines of a page; `revolt`: *American Revolt* is there to choose.
-    pub fn items(self, revolt: bool) -> &'static [Item] {
+    /// The lines of a page.
+    pub fn items(self) -> &'static [Item] {
         match self {
             Page::Audio => &[Item::Master, Item::Music, Item::Effects, Item::Interface],
             Page::Video => &[
@@ -132,17 +130,8 @@ impl Page {
                 Item::Pointer,
                 Item::Hidden,
                 Item::Glow,
+                Item::Reach,
                 Item::Fullscreen,
-            ],
-            Page::Game if revolt => &[
-                Item::Campaign,
-                Item::Language,
-                Item::Intro,
-                Item::Smooth,
-                Item::ClearFont,
-                Item::QuickExit,
-                Item::Together,
-                Item::Others,
             ],
             Page::Game => &[
                 Item::Language,
@@ -166,9 +155,9 @@ impl Item {
             | Item::Filter
             | Item::Pointer
             | Item::Hidden
-            | Item::Campaign
             | Item::Language => Kind::Choice,
             Item::Glow
+            | Item::Reach
             | Item::Fullscreen
             | Item::Intro
             | Item::Smooth
@@ -190,8 +179,8 @@ impl Item {
             Item::Pointer => "Mouse pointer",
             Item::Hidden => "Hidden agents",
             Item::Glow => "Fire and blast glow",
+            Item::Reach => "Persuadertron range",
             Item::Fullscreen => "Fullscreen",
-            Item::Campaign => "Campaign",
             Item::Language => "Language",
             Item::Intro => "Intro film",
             Item::Smooth => "Smooth movement",
@@ -219,6 +208,7 @@ impl Item {
             Item::Intro => s.intro,
             Item::Smooth => s.smooth,
             Item::Glow => s.glow,
+            Item::Reach => s.reach,
             Item::ClearFont => s.clear_font,
             Item::QuickExit => s.quick_exit,
             _ => s.fullscreen,
@@ -233,11 +223,11 @@ impl Item {
             Item::Filter => s.filter.label().into(),
             Item::Pointer => s.pointer.label().into(),
             Item::Hidden => s.hidden.label().into(),
-            Item::Campaign => s.campaign.label().into(),
             Item::Language => s.language.label().into(),
             Item::Others => "Fight each other  \u{203A}".into(),
             Item::Together => "Play the campaign together  \u{203A}".into(),
             Item::Glow
+            | Item::Reach
             | Item::Fullscreen
             | Item::Intro
             | Item::Smooth
@@ -259,11 +249,11 @@ impl Item {
             Item::Pointer => s.pointer = Pointer::step(s.pointer, by),
             Item::Hidden => s.hidden = Hidden::step(s.hidden, by),
             Item::Fullscreen => s.fullscreen = !s.fullscreen,
-            Item::Campaign => s.campaign = Campaign::step(s.campaign, by),
             Item::Language => s.language = Language::step(s.language, by),
             Item::Intro => s.intro = !s.intro,
             Item::Smooth => s.smooth = !s.smooth,
             Item::Glow => s.glow = !s.glow,
+            Item::Reach => s.reach = !s.reach,
             Item::ClearFont => s.clear_font = !s.clear_font,
             Item::QuickExit => s.quick_exit = !s.quick_exit,
             Item::Others | Item::Together => {}
@@ -303,10 +293,10 @@ pub struct Layout {
 impl Layout {
     /// The overlay is 520 units wide and stands in the middle; a unit is a
     /// pixel in a window of 960 x 600 or less and grows with the window.
-    pub fn new(win: (usize, usize), page: Page, revolt: bool) -> Layout {
+    pub fn new(win: (usize, usize), page: Page) -> Layout {
         let (ww, wh) = (win.0 as f32, win.1 as f32);
         let s = unit(win);
-        let items = page.items(revolt);
+        let items = page.items();
         let (width, pad, row) = (520.0 * s, 28.0 * s, 46.0 * s);
         // Title, pages, lines, buttons, a line of help.
         let height = pad + 40.0 * s + 44.0 * s + row * items.len() as f32 + 76.0 * s + pad;
@@ -382,8 +372,6 @@ impl Layout {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     pub open: bool,
-    /// *American Revolt*'s files are there: the campaign can be chosen.
-    pub revolt: bool,
     pub page: Page,
     /// The line the keys change.
     pub row: usize,
@@ -397,7 +385,6 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             open: false,
-            revolt: false,
             page: Page::Audio,
             row: 0,
             held: None,
@@ -425,7 +412,6 @@ impl Options {
     pub fn toggle(&mut self) {
         *self = Options {
             open: !self.open,
-            revolt: self.revolt,
             page: self.page,
             row: self.row,
             ..Options::default()
@@ -451,7 +437,7 @@ impl Options {
     }
 
     pub fn key(&mut self, key: Key, s: &mut Settings) -> Done {
-        let items = self.page.items(self.revolt);
+        let items = self.page.items();
         match key {
             Key::Back => {
                 return Done {
@@ -493,7 +479,7 @@ impl Options {
 
     /// The left button down at a place of the window.
     pub fn press(&mut self, at: (f32, f32), win: (usize, usize), s: &mut Settings) -> Done {
-        let l = Layout::new(win, self.page, self.revolt);
+        let l = Layout::new(win, self.page);
         if let Some(&(page, _)) = l.tabs.iter().find(|t| t.1.has(at)) {
             self.turn_to(page);
             return Done::default();
@@ -502,7 +488,7 @@ impl Options {
             return match press {
                 Press::Defaults => {
                     let was = *s;
-                    // (Which game is played is no matter of taste.)
+                    // (Which game was played last is no matter of taste.)
                     *s = Settings {
                         campaign: was.campaign,
                         ..Settings::default()
@@ -546,7 +532,7 @@ impl Options {
 
     /// The mouse moved: a held slider follows it; what is under it lights.
     pub fn moved(&mut self, at: (f32, f32), win: (usize, usize), s: &mut Settings) -> Done {
-        let l = Layout::new(win, self.page, self.revolt);
+        let l = Layout::new(win, self.page);
         self.over = (
             l.rows.iter().position(|r| r.1.has(at)),
             l.buttons.iter().find(|b| b.1.has(at)).map(|b| b.0),
@@ -559,7 +545,7 @@ impl Options {
 
     /// The button let go: a slider let go is heard.
     pub fn release(&mut self) -> Done {
-        let items = self.page.items(self.revolt);
+        let items = self.page.items();
         Done {
             hear: self.held.take().and_then(|n| items[n].hear()),
             ..Done::default()
@@ -632,7 +618,7 @@ impl Options {
         if w == 0 || buf.len() < w {
             return;
         }
-        let l = Layout::new(win, self.page, self.revolt);
+        let l = Layout::new(win, self.page);
         let u = l.s;
         let words = |buf: &mut [u32], at: (f32, f32), px: f32, c: u32, t: &str| {
             font.write(buf, w, (at.0, at.1 + px * 0.36), px, c, t)
@@ -798,7 +784,7 @@ mod tests {
 
     #[test]
     fn the_overlay_stands_in_the_middle_and_grows_with_the_window() {
-        let l = Layout::new(WIN, Page::Audio, false);
+        let l = Layout::new(WIN, Page::Audio);
         // One unit a pixel: 520 wide; 28 + 40 + 44 + 4 x 46 + 76 + 28 = 400
         // high.
         assert_eq!(l.s, 1.0);
@@ -832,7 +818,7 @@ mod tests {
         assert_eq!(l.buttons[2].1.x + l.buttons[2].1.w, 712.0);
         assert_eq!(l.buttons[1].1.x + 104.0 + 10.0, l.buttons[2].1.x);
         // Twice the window, twice everything, still in the middle.
-        let big = Layout::new((1920, 1200), Page::Audio, false);
+        let big = Layout::new((1920, 1200), Page::Audio);
         assert_eq!(big.s, 2.0);
         assert_eq!(
             big.panel,
@@ -845,8 +831,8 @@ mod tests {
         );
         // A window wider than it is high goes by its height; a small one
         // keeps a unit at a pixel.
-        assert_eq!(Layout::new((3840, 1200), Page::Video, false).s, 2.0);
-        assert_eq!(Layout::new((640, 400), Page::Video, false).s, 1.0);
+        assert_eq!(Layout::new((3840, 1200), Page::Video).s, 2.0);
+        assert_eq!(Layout::new((640, 400), Page::Video).s, 1.0);
     }
 
     #[test]
@@ -888,16 +874,19 @@ mod tests {
         assert_eq!(s.hidden, Hidden::Covered);
         o.row = 5;
         o.key(Key::Take, &mut s);
-        assert!(!s.glow);
+        assert!(!s.glow && s.reach);
         o.row = 6;
+        o.key(Key::Take, &mut s);
+        assert!(!s.reach);
+        o.row = 7;
         o.key(Key::Take, &mut s);
         o.key(Key::Left, &mut s);
         o.key(Key::Right, &mut s);
         assert!(s.fullscreen);
-        // The third page: no campaign without the data disk's files.
+        // The third page.
         o.key(Key::Turn, &mut s);
         assert_eq!(
-            (o.page, o.page.items(false)),
+            (o.page, o.page.items()),
             (
                 Page::Game,
                 &[
@@ -939,11 +928,6 @@ mod tests {
         o.key(Key::Down, &mut s);
         let d = o.key(Key::Take, &mut s);
         assert!(d.others && !d.together && !d.changed);
-        (o.revolt, o.row) = (true, 0);
-        o.key(Key::Take, &mut s);
-        assert_eq!(s.campaign, Campaign::Revolt);
-        o.key(Key::Left, &mut s);
-        assert_eq!(s.campaign, Campaign::Syndicate);
         // A slider stops at its ends.
         o.key(Key::Turn, &mut s);
         s.music = 3;
@@ -960,7 +944,7 @@ mod tests {
         let mut o = Options::default();
         let mut s = Settings::default();
         o.toggle();
-        let l = Layout::new(WIN, Page::Audio, false);
+        let l = Layout::new(WIN, Page::Audio);
         // The music's track: from the control's left to 44 short of its
         // right. A press a quarter of the way along sets 25 and holds
         // the slider; the mouse then moves it wherever it goes, even off
@@ -991,14 +975,14 @@ mod tests {
         // the rest goes on.
         o.press(l.tabs[1].1.mid(), WIN, &mut s);
         assert_eq!(o.page, Page::Video);
-        let l = Layout::new(WIN, Page::Video, false);
+        let l = Layout::new(WIN, Page::Video);
         let (_, line, control) = l.rows[2];
         o.press((control.x + control.w - 5.0, line.y + 5.0), WIN, &mut s);
         assert_eq!(s.filter, Filter::Smooth);
         o.press((control.x + 5.0, line.y + 5.0), WIN, &mut s);
         o.press((control.x + 5.0, line.y + 5.0), WIN, &mut s);
         assert_eq!(s.filter, Filter::Nearest);
-        o.press(l.rows[6].2.mid(), WIN, &mut s);
+        o.press(l.rows[7].2.mid(), WIN, &mut s);
         assert!(s.fullscreen);
         // The buttons.
         let d = o.press(l.buttons[0].1.mid(), WIN, &mut s);
@@ -1019,7 +1003,7 @@ mod tests {
         // Outside the panel: a quarter of white and the tint.
         assert_eq!(buf[0], 0x3F3F3F + 0x06080C);
         // Well inside the panel, clear of everything: the panel's colour.
-        let l = Layout::new(WIN, Page::Audio, false);
+        let l = Layout::new(WIN, Page::Audio);
         let at = |x: f32, y: f32| buf[y as usize * WIN.0 + x as usize];
         assert_eq!(at(l.panel.x + 8.0, l.panel.y + 200.0), colour::PANEL);
         // The master slider at 100: its track all accent, the knob at its
@@ -1038,12 +1022,13 @@ mod tests {
             (Page::Game, 3, colour::ACCENT),
             (Page::Game, 4, colour::TRACK),
             (Page::Video, 5, colour::ACCENT),
-            (Page::Video, 6, colour::TRACK),
+            (Page::Video, 6, colour::ACCENT),
+            (Page::Video, 7, colour::TRACK),
         ] {
             o.page = page;
             let mut buf = vec![0u32; WIN.0 * WIN.1];
             o.draw(&mut buf, WIN, &Settings::default(), &font);
-            let (_, line, control) = Layout::new(WIN, page, false).rows[row];
+            let (_, line, control) = Layout::new(WIN, page).rows[row];
             let middle = (control.x + control.w - 22.0) as usize;
             assert_eq!(buf[line.mid().1 as usize * WIN.0 + middle], colour);
         }
@@ -1053,7 +1038,7 @@ mod tests {
             o.page = page;
             let mut buf = vec![0u32; WIN.0 * WIN.1];
             o.draw(&mut buf, WIN, &Settings::default(), &font);
-            let l = Layout::new(WIN, page, false);
+            let l = Layout::new(WIN, page);
             let (right, foot) = (l.panel.x + l.panel.w, l.panel.y + l.panel.h);
             let inked = |x: f32| {
                 let mut down = (foot - 34.0) as usize..(foot - 14.0) as usize;

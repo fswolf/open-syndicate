@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 const NEEDED: [&str; 3] = ["HSPR-0.DAT", "HBLK01.DAT", "GAME01.DAT"];
 /// And those of the data disk's.
 const REVOLT: [&str; 4] = ["HSPR-0-D.DAT", "MSPR-0-D.DAT", "HBLK01.DAT", "GAME01.DAT"];
+/// Those of the program in front of both games on their one CD (SYND.EXE), which asks for the
+/// one to be played.
+const FRONT: [&str; 2] = ["SELECT.DAT", "LIGHT.DAT"];
 /// How far below a folder is looked, and in how many folders at the most.
 const DEEP: usize = 4;
 const MANY: usize = 2000;
@@ -82,9 +85,19 @@ fn about(dir: &Path, needed: &[&str]) -> Option<PathBuf> {
 /// folders above it (in GOG's copy it is `DATADISK/DATA` beside the first
 /// game's own folder), or where the program itself looks.
 pub fn revolt(data: &Path) -> Option<PathBuf> {
+    beside(data, &REVOLT)
+}
+
+/// The DATA directory of the program in front of both games: in GOG's copy it is `DATA`
+/// beside their two folders.
+pub fn front(data: &Path) -> Option<PathBuf> {
+    beside(data, &FRONT)
+}
+
+fn beside(data: &Path, needed: &[&str]) -> Option<PathBuf> {
     let from = std::fs::canonicalize(data).unwrap_or(data.to_path_buf());
     let above = from.ancestors().take(4).map(Path::to_path_buf);
-    above.chain(places()).find_map(|p| about(&p, &REVOLT))
+    above.chain(places()).find_map(|p| about(&p, needed))
 }
 
 /// The folders to look near, in order: where the program was started and two
@@ -146,8 +159,13 @@ mod tests {
         // The data disk's from there, and from an older copy beside it.
         let disk = std::fs::canonicalize(f.0.join("syndicate-gog/DATADISK/DATA")).unwrap();
         assert_eq!(revolt(&data), Some(disk.clone()));
+        // And the files of the program in front of both.
+        f.put("syndicate-gog/DATA", &FRONT);
+        let first = std::fs::canonicalize(f.0.join("syndicate-gog/DATA")).unwrap();
+        assert_eq!(front(&data), Some(first.clone()));
         f.put("syndicate/SYNDICAT/DATA", &NEEDED);
         assert_eq!(revolt(&f.0.join("syndicate/SYNDICAT/DATA")), Some(disk));
+        assert_eq!(front(&f.0.join("syndicate/SYNDICAT/DATA")), Some(first));
     }
 
     #[test]

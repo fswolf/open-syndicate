@@ -6,9 +6,16 @@ use syn_engine::ending::bit;
 use syn_menu::Screen;
 
 pub(crate) fn game() -> Option<Box<Game>> {
+    game_of(Edition::Syndicate)
+}
+
+/// The one of the two, past its film: *American Revolt* only where it is.
+fn game_of(edition: Edition) -> Option<Box<Game>> {
     let mut game = Game::new(syn_formats::data_dir_for_tests()?).unwrap();
     (game.audio, game.menu.setup.sound) = (None, false);
+    game.play(edition);
     game.intro = None;
+    (game.files.edition == edition).then_some(())?;
     Some(Box::new(game))
 }
 
@@ -230,15 +237,13 @@ fn a_mission_gone_astray_is_put_right() {
 #[test]
 fn the_main_menu_leads_there_and_back() {
     for revolt in [false, true] {
-        let Some(mut g) = game() else { return };
-        if revolt {
-            if !g.both() {
-                continue;
-            }
-            g.settings.campaign = settings::Campaign::Revolt;
-        } else {
-            g.settings.campaign = settings::Campaign::Syndicate;
-        }
+        let edition = match revolt {
+            true => Edition::Revolt,
+            false => Edition::Syndicate,
+        };
+        let Some(mut g) = game_of(edition) else {
+            continue;
+        };
         let mut now = Clock::default();
         let mut turns = |g: &mut Game, n: usize| {
             for _ in 0..n {

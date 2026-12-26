@@ -1979,6 +1979,17 @@ anything else for the player's colour.
 There is no HSPR-0.DAT; that and HSPR-0-D.DAT tell the two apart (`find.rs`). The formats are the
 same. Missions 1 to 50 are its campaign, and GAME90 to GAME99 are not of it.
 
+**The program in front of both** (SYND.EXE, in the folder above `SYNDICAT` and `DATADISK`) has a `DATA` of its own
+(`find::front`):
+
+| File | |
+|---|---|
+| TITLE, LANGUAGE, SOUNDOF, SOUNDIO, SOUNDC, SELECT (.DAT) | a screen each: 64,000 bytes, 320 x 200 of 8 bits, then 768 of its palette, 6 bits a part |
+| MAIN, MAINS (.DAT) | the same, a larger choice of the two games; SYND.EXE does not name them |
+| LIGHT.DAT | 32 x 256: for a brightness and a colour of SELECT.DAT's palette, the colour that is as near as there is to it, from black to its own |
+
+`SYND/SYND.INF` is what it was answered once: the line MAIN.EXE is started with (`main /c0 /iirq7 /idma1 /iio220`).
+
 **A saved game** has 48,843 bytes (`record.rs`):
 
 | at | bytes | from (AR) | |

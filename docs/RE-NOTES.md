@@ -2501,3 +2501,37 @@ game's data, they found this, all of it the port's own:
 * A letter of the clearer font in a box smaller than any the game has could reckon below nothing.
 * Two tests of the campaign together changed both missions by hand at the same tick, but not always at the same place in the
   pass; on a slow machine they parted, and the one was put right, as it should be, without the change.
+
+## The Persuadertron, seen (after 0.7.1)
+
+What passes 36 and 46 had from the listing and by unit tests alone, watched in the running original (first mission, the records written
+to as `dosorder.sh` does it, the pictures by `dosshot.py`):
+
+* **The sights** with a pistol in hand, the agent walked up to a passer-by from three sides: 24 pictures between 1,672 and 207 off. White
+  outside 1,280, red inside, white again with something in the way; the engine's shape and every pixel of the map the same in all.
+* **Being won over** (state 0x2C) in the open and in buildings: the shimmer is there, sixteen passes of it, and the pictures are the same.
+  Before it the original shows nothing.
+* **Who comes for how many followers** (0x302A0): a guard not for 0, 1 or 2 passers-by, but for 3; police not for three guards (6), but for
+  four (8). With the brain's level (bits 9-10 of +0x3C) at 1 a guard for 2, at 2 and 3 for one, police at 2 for three and not for two. All as
+  `persuade.rs` has it.
+
+`syn_engine::reach` shows the player what those rules come to. It is the port's own.
+
+## The choice of a game (after 0.7.1)
+
+*Syndicate Plus* is started by SYND.EXE, a program in front of the two games. It is a loop over a state (0x212E2) with a routine for
+each: the title, the language, the sound card, and at 13 (0x10ECE) and 14 (0x10F74) the choice between *Syndicate* and *American
+Revolt*. With SYND.INF there (0x10168) it goes to 13 at once: the language and the sound card are asked for once only.
+
+* 0x10ECE reads SELECT.DAT, brings the picture up and waits for all keys to be up.
+* 0x10F74, a pass: the picture copied, and of the game that is not chosen a rectangle looked up in LIGHT.DAT's row 12 (0x11A15; first and last
+  dot count): x 85 to 151 for *Syndicate*, 159 to 225 for the other, y 62 to 153 for both. Left (0x4B) and right (0x4D) choose, Enter (0x1C)
+  goes on. It begins with *Syndicate* whatever was played last. The mouse does nothing here.
+* 15 (0x11072): the picture goes, then `cd syndicat` or `cd datadisk`, the line of SYND.INF, `cd ..` — and the program ends. Who leaves a game is
+  back in DOS, not at the choice.
+* Escape at any time is 16 (0x110F6): SYND.INF is removed, and out. So after an Escape everything is asked again.
+* The picture comes and goes (0x11461) in 33 steps, one a picture of the monitor's: each part of each colour times 0, 2, 4 ... 64 over 64.
+
+`syn_shell::start` has it so, from the player's own files. Compared with the running original, the picture is the same in every dot,
+whichever is chosen. The port's own: the five languages under it, the mouse, the game played last lit at first, and two plain boxes for a
+copy that has *American Revolt* but not SYND.EXE's files.

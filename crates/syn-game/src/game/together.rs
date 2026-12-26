@@ -81,7 +81,7 @@ impl Game {
 
     /// From the options, on any screen between missions. Whether it could be.
     pub fn open_together(&mut self) -> bool {
-        if self.mission.is_some() || self.intro.is_some() || self.loading {
+        if self.mission.is_some() || self.intro.is_some() || self.loading || self.choosing() {
             return false;
         }
         if self.network.is_none() {

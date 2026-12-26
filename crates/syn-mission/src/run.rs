@@ -14,7 +14,9 @@ use syn_engine::{
     orders::Order,
     pace::{Keys, Limiter, Switches},
     panel::{self, Draw},
-    pick, pointer, scanner,
+    pick, pointer,
+    reach::Hints,
+    scanner,
     screen::{self, Art, Mark, Tiles},
     sound::{Playback, FIRST_PASS},
     start::Start,
@@ -170,6 +172,8 @@ pub struct Mission {
     pub clear_font: bool,
     /// Fires, blasts and shots light what is round them (`syn_engine::glow`).
     pub lights: bool,
+    /// What a Persuadertron in hand reaches, and whom, is shown (`syn_engine::reach`).
+    pub reach: bool,
     /// The player goes by the name for it (0x60B48): C wins the mission. In
     /// *American Revolt* it
     /// takes that for E, R and S together, which put the team in again, and
@@ -187,6 +191,7 @@ pub struct Mission {
     lamps_now: (u64, Vec<Lamp>),
     /// The light on the last pass's picture.
     light: Option<Light>,
+    hints: Option<Hints>,
     /// Played with others: how far it is.
     network: Option<Pace>,
     /// Of several with one team: the player here is on the way out, alone.
@@ -347,6 +352,7 @@ impl Mission {
             show_hidden: false,
             clear_font: false,
             lights: false,
+            reach: false,
             cheat: false,
             cutaway: Cutaway::default(),
             blocks: Blocks::default(),
@@ -356,6 +362,7 @@ impl Mission {
             lamps: Vec::new(),
             lamps_now: (0, Vec::new()),
             light: None,
+            hints: None,
             network: None,
             gone: false,
             were: (false, false),
@@ -794,6 +801,7 @@ impl Mission {
         } else {
             self.lamps.clear();
         }
+        self.hints = self.hints_between(WHOLE);
     }
 
     /// What gives light now.
@@ -834,6 +842,21 @@ impl Mission {
         let light = self.light_at(part, &before, &now);
         self.lamps = before;
         light
+    }
+
+    /// What is shown of a Persuadertron's reach on `picture`, if anything.
+    pub fn hints(&self) -> Option<&Hints> {
+        self.hints.as_ref()
+    }
+
+    /// The same on `picture_between`.
+    pub fn hints_between(&mut self, part: i32) -> Option<Hints> {
+        if !self.reach {
+            return None;
+        }
+        let art = map_art(&self.files, &self.colours);
+        let (w, blocks) = (&self.world, &mut self.blocks);
+        w.hints(&self.drawn, part, &self.cutaway, art, blocks)
     }
 
     /// The map's part of the screen for the view (0x1DF10's tiles, 0x1D450's

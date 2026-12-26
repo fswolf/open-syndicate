@@ -1,6 +1,7 @@
 //! Open Syndicate, the game: a window on the original from the title on —
 //! its screens (`syn-menu`) and its missions (`syn-mission`), by turns
-//! (`game`) — with the port's own options laid over them.
+//! (`game`) — with the port's own options laid over them, and the choice of
+//! one of the two games before it.
 //!
 //! The mouse's pointer is the system's cursor in the game's shapes: it moves
 //! with the mouse, not with the game's passes.
@@ -105,7 +106,10 @@ impl App {
 
     /// Something of the program's own is laid over the game.
     fn covered(&self) -> bool {
-        self.options.open || self.game.lobby().is_some() || self.game.asking().is_some()
+        self.options.open
+            || self.game.choosing()
+            || self.game.lobby().is_some()
+            || self.game.asking().is_some()
     }
 
     /// What monitor the window is on: how often that shows a picture.
@@ -161,6 +165,7 @@ impl App {
             g.settings.filter,
             BG,
         );
+        g.draw_start(&mut buf, ww, rect, &self.font);
         if let Some(notice) = &g.notice {
             notice_box(&mut buf, (ww, wh), &self.font, notice);
         }
@@ -292,6 +297,13 @@ impl App {
             // (Held down, the Escape that asked is no answer.)
             if let (false, Some(key)) = (repeat, overlay_key(code)) {
                 self.game.ask_key(key);
+            }
+            return;
+        }
+        if down && self.game.choosing() {
+            // (Held down it is one press here, too.)
+            if let (false, Some(key)) = (repeat, overlay_key(code)) {
+                self.game.start_key(key);
             }
             return;
         }
@@ -490,6 +502,12 @@ impl ApplicationHandler for App {
                         self.game.ask_press(at, self.win_size());
                         self.request();
                     }
+                } else if down && self.game.choosing() {
+                    if b == Button::Left {
+                        let at = (self.mouse.0 as f32, self.mouse.1 as f32);
+                        self.game.start_press(at, self.place());
+                        self.request();
+                    }
                 } else if down && self.game.lobby().is_some() {
                     if b == Button::Left {
                         let at = (self.mouse.0 as f32, self.mouse.1 as f32);
@@ -524,6 +542,10 @@ impl ApplicationHandler for App {
                 } else if self.game.asking().is_some() {
                     let at = (position.x as f32, position.y as f32);
                     self.game.ask_moved(at, self.win_size());
+                    self.request();
+                } else if self.game.choosing() {
+                    let at = (position.x as f32, position.y as f32);
+                    self.game.start_moved(at, self.place());
                     self.request();
                 } else if self.game.lobby().is_some() {
                     let at = (position.x as f32, position.y as f32);
@@ -575,13 +597,11 @@ fn run() -> Result<()> {
         return Ok(());
     };
     let game = Game::new(dir)?;
-    let mut options = Options::default();
-    options.revolt = game.both();
     let mut app = App {
         game,
         window: None,
         surface: None,
-        options,
+        options: Options::default(),
         font: text::Font::new(),
         scaler: scale::Scaler::default(),
         mouse: (0.0, 0.0),

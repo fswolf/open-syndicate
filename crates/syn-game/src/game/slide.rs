@@ -2,7 +2,7 @@
 //! every turn there is time for. By the settings, and not the original's.
 
 use super::*;
-use syn_engine::{between::WHOLE, glow::Light};
+use syn_engine::{between::WHOLE, glow::Light, reach::Hints};
 
 /// How far the picture has got.
 #[derive(Default)]
@@ -44,14 +44,19 @@ impl Game {
         Some(part.min(WHOLE as u128) as i32)
     }
 
-    /// The mission's picture as it is to be seen now, but for a pointer, and the light on it.
-    pub(super) fn mission_picture(&mut self) -> Option<(Indexed, Option<Light>)> {
+    /// The mission's picture as it is to be seen now, but for a pointer, the light on it, and what
+    /// is shown of a Persuadertron's reach.
+    pub(super) fn mission_picture(&mut self) -> Option<(Indexed, Option<Light>, Option<Hints>)> {
         let part = self.part();
         self.slide.shown = part;
         let m = self.mission.as_mut()?;
         Some(match part {
-            Some(part) => (m.picture_between(part), m.light_between(part)),
-            None => (m.picture(), m.light().cloned()),
+            Some(part) => (
+                m.picture_between(part),
+                m.light_between(part),
+                m.hints_between(part),
+            ),
+            None => (m.picture(), m.light().cloned(), m.hints().cloned()),
         })
     }
 
