@@ -1,0 +1,10 @@
+[package]
+name = "syn-mission"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A mission as the original's main loop runs it, from its files to its last pass, on the original's screen"
+
+[dependencies]
+syn-formats = { path = "../syn-formats" }
+syn-engine = { path = "../syn-engine" }

@@ -1,0 +1,39 @@
+[package]
+name = "syn-game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Open Syndicate: the game, from its title on"
+
+[[bin]]
+name = "open-syndicate"
+path = "src/main.rs"
+
+[dependencies]
+syn-formats = { path = "../syn-formats" }
+syn-engine = { path = "../syn-engine" }
+syn-menu = { path = "../syn-menu" }
+syn-mission = { path = "../syn-mission" }
+syn-net = { path = "../syn-net" }
+syn-shell = { path = "../syn-shell", default-features = false }
+winit = "0.30"
+softbuffer = "0.4"
+anyhow = "1"
+# The window's icon (icon/open-syndicate-128.png).
+png = "0.17"
+# Asking for the game's folder when it is not found (the desktop's portal on
+# Linux, the system's own elsewhere).
+rfd = "0.15"
+# An address copied for the others, or pasted from them. (Wayland's own way
+# where the desktop has it.)
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+
+# Sound out (on by default). On Linux it needs the ALSA headers to build:
+# alsa-lib-devel (Fedora), libasound2-dev (Debian).
+[features]
+default = ["sound"]
+sound = ["syn-shell/sound"]
+
+# The .exe's icon (icon/open-syndicate.ico) in Windows builds.
+[build-dependencies]
+embed-resource = "3"

@@ -1,0 +1,20 @@
+[package]
+name = "syn-viewer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+syn-formats = { path = "../syn-formats" }
+syn-engine = { path = "../syn-engine" }
+syn-mission = { path = "../syn-mission" }
+syn-shell = { path = "../syn-shell", default-features = false }
+winit = "0.30"
+softbuffer = "0.4"
+anyhow = "1"
+
+# Sound out (on by default). On Linux it needs the ALSA headers to build:
+# alsa-lib-devel (Fedora), libasound2-dev (Debian).
+[features]
+default = ["sound"]
+sound = ["syn-shell/sound"]

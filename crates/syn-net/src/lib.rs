@@ -1,0 +1,49 @@
+//! A game for several players over TCP/IP.
+//!
+//! Every machine runs the whole mission (`syn_engine::network`); what goes
+//! between them is what their players order. The original has a NetBIOS session
+//! between every two machines and stands still until each has heard from all
+//! the others (AR 0x2AC40). Here one player's machine is the *hub*, which every
+//! other connects to, by its address:
+//!
+//! * the hub ends a *turn* every 7 counts of the original's timer, whoever has
+//!   been heard from: what orders have come go into it, with their players,
+//!   and it is sent to all. Nobody waits for anybody but the hub;
+//! * a turn is played when it has come. A machine that is behind plays faster
+//!   until it is not;
+//! * with every turn played a machine tells the hub a number made of all its
+//!   mission is made of. Whoever's differs from the others' is told to play the
+//!   mission again from its start, which takes seconds: the turns are kept;
+//! * who loses the connection has a minute to come back and is sent the turns
+//!   missed. After that, or by leaving, the player's agents are gone from the
+//!   mission (or another's, if they are playing together).
+//!
+//! A match is between companies; or all play a mission of the hub's own player's campaign
+//! together (`syn_engine::together`, `message::Build::together`). That campaign goes
+//! to everyone with the beginning, as so many bytes: only the game knows what is in them.
+//!
+//! The hub's own player is a client like all others, over the machine's own
+//! address, so there is one way through all of this.
+//!
+//! * `wire`, `message`: how things are put into bytes;
+//! * `hub`: what the hub does, without a socket or a clock in it;
+//! * `serve`: the sockets around the hub; `door`: the router before it;
+//! * `client`: a player's end.
+
+pub mod address;
+pub mod client;
+pub mod door;
+pub mod hub;
+pub mod message;
+pub mod serve;
+mod wire;
+
+/// Goes up with anything that makes two builds not play together: what is
+/// sent, or what the engine makes of an order.
+pub const PROTOCOL: u16 = 3;
+
+/// The port when none is named.
+pub const PORT: u16 = 19930;
+
+/// How long a turn is: 7 counts of a timer of 1193182 / 16384 a second.
+pub const TURN: std::time::Duration = std::time::Duration::from_nanos(96_119_452);

@@ -1,0 +1,13 @@
+[package]
+name = "syn-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A game for several over TCP/IP: one player's machine is the hub, the others connect to it"
+
+[dependencies]
+syn-engine = { path = "../syn-engine" }
+# A listener for IPv6 alone beside the one for IPv4, the same on every system.
+socket2 = "0.5"
+# Asking the router at home to let the others in (UPnP).
+igd-next = "0.18"

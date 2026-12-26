@@ -1,0 +1,9 @@
+[package]
+name = "syn-music"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The original Syndicate's music player: its XMIDI sequencer and AdLib driver, ported"
+
+[dependencies]
+syn-formats = { path = "../syn-formats" }

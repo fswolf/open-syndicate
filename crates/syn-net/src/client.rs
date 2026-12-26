@@ -1,0 +1,395 @@
+//! A player's end: the connection to the hub, the lobby as the hub tells it, and the
+//! match with all its turns. `poll` is called whenever there is time; nothing
+//! here waits.
+
+use crate::address;
+use crate::hub::GRACE;
+use crate::message::{Begin, Build, Down, Hello, Lobby, No, Someone, Up};
+use crate::wire;
+use std::net::{Shutdown, TcpStream};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::thread;
+use std::time::{Duration, Instant};
+use syn_engine::network::{Company, Sent, Turn};
+
+/// How long an address is tried for.
+const TRY: Duration = Duration::from_secs(6);
+/// Between two tries to come back into a match.
+const AGAIN: Duration = Duration::from_secs(2);
+/// Nothing from the hub for this long: the connection is gone.
+const SILENCE: Duration = Duration::from_secs(8);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    /// On the way in.
+    Joining,
+    In,
+    /// The connection is gone, in a match; it is being tried again.
+    Away,
+    /// It is over, and why.
+    Out(Why),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// Not found, or nobody there: in words.
+    NotReached(String),
+    Refused(No),
+    /// The connection is gone.
+    Lost,
+}
+
+/// The match on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Game {
+    pub begin: Begin,
+    /// All its turns so far.
+    pub turns: Vec<Turn>,
+    /// The mission here is not what the others' is: it is to be begun again.
+    pub astray: bool,
+}
+
+enum Net {
+    /// The connection is there, to be written to; or is not to be had.
+    Up(TcpStream),
+    Failed(String),
+    Heard(Down),
+    Gone,
+}
+
+pub struct Client {
+    to: String,
+    hello: Hello,
+    pub status: Status,
+    pub lobby: Lobby,
+    pub game: Option<Game>,
+    /// The connection of now: what comes of it, and where to put what goes. (An
+    /// older one's threads find nobody listening, and end.)
+    from: Receiver<Net>,
+    say: Option<Sender<Up>>,
+    stream: Option<TcpStream>,
+    last_heard: Instant,
+    /// Since when the connection is gone, and when it is tried again.
+    away: Option<(Instant, Option<Instant>)>,
+    /// What the hub calls this player.
+    name: String,
+    /// Orders to send with the next look.
+    orders: Vec<Sent>,
+}
+
+/// Connects, in a thread of its own, and then reads.
+fn dial(to: String, hello: Hello) -> Receiver<Net> {
+    let (net, from) = channel();
+    let run = move || {
+        let stream = match reach(&to) {
+            Ok(s) => s,
+            Err(why) => {
+                let _ = net.send(Net::Failed(why));
+                return;
+            }
+        };
+        let ready = stream.set_nodelay(true).and_then(|()| {
+            stream.set_write_timeout(Some(SILENCE))?;
+            wire::send(&mut &stream, &Up::Hello(Box::new(hello)).bytes())?;
+            stream.try_clone()
+        });
+        let Ok(copy) = ready else {
+            let _ = net.send(Net::Gone);
+            return;
+        };
+        if net.send(Net::Up(copy)).is_err() {
+            return;
+        }
+        let mut from = stream;
+        while let Ok(b) = wire::receive(&mut from) {
+            // Nonsense from the hub: as good as gone.
+            let Ok(down) = Down::read(&b) else { break };
+            if net.send(Net::Heard(down)).is_err() {
+                break;
+            }
+        }
+        let _ = from.shutdown(Shutdown::Both);
+        let _ = net.send(Net::Gone);
+    };
+    // (Without a thread the sender is gone at once, and `poll` sees that.)
+    let _ = thread::Builder::new()
+        .name("from the hub".into())
+        .spawn(run);
+    from
+}
+
+fn reach(to: &str) -> Result<TcpStream, String> {
+    let mut why = String::new();
+    for at in address::find(to)? {
+        match TcpStream::connect_timeout(&at, TRY) {
+            Ok(s) => return Ok(s),
+            Err(e) => {
+                why = match e.kind() {
+                    std::io::ErrorKind::ConnectionRefused => {
+                        format!("Nobody is hosting a game at {to}.")
+                    }
+                    std::io::ErrorKind::TimedOut => format!("There is no answer from {to}."),
+                    _ => format!("{to} cannot be reached: {e}."),
+                }
+            }
+        }
+    }
+    Err(why)
+}
+
+/// What is said is sent in a thread too: a write can wait.
+fn writer(stream: TcpStream) -> Sender<Up> {
+    let (say, said) = channel::<Up>();
+    let run = move || {
+        let mut stream = stream;
+        while let Ok(up) = said.recv() {
+            if wire::send(&mut stream, &up.bytes()).is_err() {
+                break;
+            }
+        }
+        let _ = stream.shutdown(Shutdown::Both);
+    };
+    let _ = thread::Builder::new().name("to the hub".into()).spawn(run);
+    say
+}
+
+impl Client {
+    /// `token`: a hub's own player's (`serve::Server::token`), or 0.
+    pub fn join(to: &str, build: Build, name: &str, company: Company, token: u64) -> Client {
+        let hello = Hello {
+            build,
+            name: name.to_string(),
+            company,
+            token,
+            have: 0,
+        };
+        Client {
+            to: to.to_string(),
+            from: dial(to.to_string(), hello.clone()),
+            hello,
+            status: Status::Joining,
+            lobby: Lobby::default(),
+            game: None,
+            say: None,
+            stream: None,
+            last_heard: Instant::now(),
+            away: None,
+            name: String::new(),
+            orders: Vec::new(),
+        }
+    }
+
+    fn say(&mut self, up: Up) {
+        if let Some(say) = &self.say {
+            let _ = say.send(up);
+        }
+    }
+
+    /// This player as the lobby has it.
+    pub fn is_host(&self) -> bool {
+        self.me().is_some_and(|p| p.host)
+    }
+
+    pub fn me(&self) -> Option<&Someone> {
+        self.lobby.people.iter().find(|p| p.name == self.name)
+    }
+
+    pub fn ready(&mut self, ready: bool) {
+        self.say(Up::Ready(ready));
+    }
+    pub fn mission(&mut self, number: u16) {
+        self.say(Up::Mission(number));
+    }
+    /// The mission with the campaign it is of; 0 and nothing: none.
+    pub fn campaign(&mut self, mission: u16, campaign: Vec<u8>) {
+        self.say(Up::Campaign { mission, campaign });
+    }
+    pub fn begin(&mut self) {
+        self.say(Up::Begin);
+    }
+    pub fn company(&mut self, company: Company) {
+        self.hello.company = company.clone();
+        self.say(Up::Company(Box::new(company)));
+    }
+
+    /// An order of this player's.
+    pub fn order(&mut self, sent: Sent) {
+        self.orders.push(sent);
+    }
+
+    /// So many turns have been played here, and what the mission is by then.
+    pub fn played(&mut self, turns: u32, digest: u32) {
+        let Some(game) = self.game.as_ref().map(|g| g.begin.game) else {
+            return;
+        };
+        self.say(Up::Played {
+            game,
+            turns,
+            digest,
+        });
+    }
+
+    /// Out of the match; the lobby is still there.
+    pub fn leave(&mut self) {
+        if let Some(g) = self.game.take() {
+            self.say(Up::Leave { game: g.begin.game });
+        }
+        self.orders.clear();
+        if self.status == Status::Away {
+            self.status = Status::Out(Why::Lost);
+        }
+    }
+
+    fn lost(&mut self, why: Why) {
+        (self.say, self.stream) = (None, None);
+        let now = Instant::now();
+        if self.game.is_none() {
+            self.status = Status::Out(why);
+            return;
+        }
+        let since = self.away.map_or(now, |a| a.0);
+        if now - since >= GRACE {
+            self.status = Status::Out(Why::Lost);
+            return;
+        }
+        self.status = Status::Away;
+        self.away = Some((since, Some(now + AGAIN)));
+    }
+
+    /// How long the connection has been gone.
+    pub fn away_for(&self) -> Option<Duration> {
+        self.away.map(|a| a.0.elapsed())
+    }
+
+    /// What has come is taken in, and what is to go sent.
+    pub fn poll(&mut self) {
+        if matches!(self.status, Status::Out(_)) {
+            return;
+        }
+        if let Some((since, Some(again))) = self.away {
+            if Instant::now() >= again {
+                self.away = Some((since, None));
+                self.hello.have = self.game.as_ref().map_or(0, |g| g.turns.len() as u32);
+                self.from = dial(self.to.clone(), self.hello.clone());
+            }
+        }
+        loop {
+            match self.from.try_recv() {
+                Ok(net) => {
+                    self.last_heard = Instant::now();
+                    self.take(net);
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    // (Between two tries there is nobody to hear of.)
+                    if !matches!(self.away, Some((_, Some(_)))) {
+                        self.lost(Why::Lost);
+                    }
+                    break;
+                }
+            }
+            if matches!(self.status, Status::Out(_)) {
+                return;
+            }
+        }
+        if self.say.is_some() && self.last_heard.elapsed() > SILENCE {
+            if let Some(s) = &self.stream {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+            self.lost(Why::Lost);
+        }
+        if !self.orders.is_empty() && self.say.is_some() {
+            if let Some(game) = self.game.as_ref().map(|g| g.begin.game) {
+                let orders = std::mem::take(&mut self.orders);
+                self.say(Up::Orders { game, orders });
+            }
+        }
+        // (What is ordered while the connection is gone is not kept long.)
+        let over = self.orders.len().saturating_sub(16);
+        self.orders.drain(..over);
+    }
+
+    fn take(&mut self, net: Net) {
+        match net {
+            Net::Up(stream) => {
+                self.stream = stream.try_clone().ok();
+                self.say = Some(writer(stream));
+            }
+            Net::Failed(why) => self.lost(Why::NotReached(why)),
+            Net::Gone => self.lost(Why::Lost),
+            Net::Heard(down) => self.heard(down),
+        }
+    }
+
+    fn heard(&mut self, down: Down) {
+        match down {
+            Down::Welcome { token, name, lobby } => {
+                self.hello.token = token;
+                (self.name, self.lobby) = (name, lobby);
+                (self.status, self.away) = (Status::In, None);
+                // The match went on too long without.
+                if self.me().is_some_and(|p| p.playing.is_none()) {
+                    self.game = None;
+                }
+            }
+            Down::No(no) => {
+                self.game = None;
+                self.status = Status::Out(Why::Refused(no));
+                self.say = None;
+            }
+            Down::Lobby(l) => self.lobby = l,
+            Down::Begin(b) => {
+                self.orders.clear();
+                // The same one again: from its first turn, after which this
+                // machine is asked no more what it has.
+                self.game = Some(Game {
+                    begin: *b,
+                    turns: Vec::new(),
+                    astray: false,
+                });
+            }
+            Down::Turns { game, first, turns } => {
+                let Some(g) = self.game.as_mut().filter(|g| g.begin.game == game) else {
+                    return;
+                };
+                // (In their order, each once: what is had already is passed
+                // over; one missing cannot be, over TCP.)
+                let had = g.turns.len().saturating_sub(first as usize);
+                if first as usize <= g.turns.len() {
+                    g.turns.extend(turns.into_iter().skip(had));
+                }
+            }
+            Down::Astray { game } => {
+                if let Some(g) = self.game.as_mut().filter(|g| g.begin.game == game) {
+                    g.astray = true;
+                }
+            }
+            Down::Ping(at) => self.say(Up::Pong(at)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A thread that ends (or was never made) without a word is a connection lost.
+    #[test]
+    fn a_silent_end_is_not_waited_for() {
+        let build = Build {
+            protocol: crate::PROTOCOL,
+            version: "1".into(),
+            revolt: false,
+            together: false,
+            data: 1,
+        };
+        let company = Company {
+            roster: syn_engine::newgame::NewGame::first().rosters[0],
+            money: 0,
+        };
+        let mut c = Client::join("127.0.0.1:1", build, "x", company, 0);
+        c.from = channel().1;
+        c.poll();
+        assert_eq!(c.status, Status::Out(Why::Lost));
+    }
+}

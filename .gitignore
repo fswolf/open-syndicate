@@ -1,0 +1,9 @@
+target/
+/syndicate*/
+/out/
+/dist/
+/docs/img/
+/Claude outputs/
+__pycache__/
+*.wav
+/publish-github.sh

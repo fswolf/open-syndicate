@@ -1,0 +1,9 @@
+[package]
+name = "syn-formats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Decoders for original Syndicate (1993, Bullfrog) DOS data files"
+
+[dependencies]
+thiserror = "2"

@@ -1,0 +1,23 @@
+[package]
+name = "syn-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What the port's programs with a window share and the original has none of: sound out, the picture's scaling, the settings and their overlay"
+
+[dependencies]
+syn-formats = { path = "../syn-formats" }
+syn-engine = { path = "../syn-engine" }
+syn-mission = { path = "../syn-mission" }
+syn-music = { path = "../syn-music" }
+# The AdLib card's chip, for the music: Nuked OPL3 in Rust (LGPL-2.1-or-later).
+nuked-opl3 = "0.1"
+# The options overlay's letters (the font is assets/Inter-Medium.otf, OFL 1.1).
+fontdue = "0.9"
+# Sound out, behind the "sound" feature (on by default). On Linux it needs
+# the ALSA headers to build: alsa-lib-devel (Fedora), libasound2-dev (Debian).
+cpal = { version = "0.15", optional = true }
+
+[features]
+default = ["sound"]
+sound = ["dep:cpal"]

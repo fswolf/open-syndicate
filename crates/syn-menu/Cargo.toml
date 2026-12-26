@@ -1,0 +1,10 @@
+[package]
+name = "syn-menu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The original Syndicate's screens between missions, ported"
+
+[dependencies]
+syn-formats = { path = "../syn-formats" }
+syn-engine = { path = "../syn-engine" }
