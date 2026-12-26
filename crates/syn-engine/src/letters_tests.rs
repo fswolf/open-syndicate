@@ -54,6 +54,10 @@ fn a_letter_as_it_is_meant() {
             "########..",
         ]
     );
+    // The plus is as thick, and even on both sides.
+    let plus = letter(b'+', 10, 8, s).unwrap();
+    let (arm, bar) = ("....###...", ".#########");
+    assert_eq!(rows(&plus), [arm, arm, arm, bar, bar, arm, arm, arm]);
     // An accent has two rows and a gap; the letter under it stays as high as the others if it
     // can, and is lower if it cannot.
     let e = letter(0x82, 10, 13, s).unwrap();
@@ -161,6 +165,14 @@ fn twice_the_detail_makes_steps_slopes() {
         rows(&stair),
         ["....##", "...###", "..###.", ".###..", "###...", "##...."]
     );
+    // Where two strokes meet nothing is filled in: a plus is one, in either size, and so is a
+    // corner on its inner side. (Its outer one is cut.)
+    let plus = of(&["..#..", "#####", "..#.."]).twice();
+    let (arm, bar) = ("....##....", "##########");
+    assert_eq!(rows(&plus), [arm, arm, bar, bar, arm, arm]);
+    let corner = of(&["#..", "#..", "###"]).twice();
+    let up = "##....";
+    assert_eq!(rows(&corner), [up, up, up, up, "######", ".#####"]);
 }
 
 #[test]

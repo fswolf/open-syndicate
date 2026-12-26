@@ -221,7 +221,7 @@ fn mark(accent: Accent, wide: usize, high: usize, s: Strokes) -> Ink {
     ink
 }
 
-/// The letters and numbers.
+/// The letters and numbers, and the plus.
 fn plain(c: u8, w: usize, h: usize, s: Strokes) -> Option<Ink> {
     let (u, l) = (s.upright, s.level);
     // Narrower or lower than its strokes, there is no telling what it is.
@@ -447,6 +447,13 @@ fn plain(c: u8, w: usize, h: usize, s: Strokes) -> Option<Ink> {
             i.cut(TL | TR | BR, l);
             i.waist(0, under - 1, 1);
         }
+        b'+' => {
+            // (As much on either side: if there is a dot too many, it is one more from the
+            // letter before.)
+            let from = (w - u) % 2;
+            i.up(from + (w - from - u) / 2, u, 0..h);
+            i.bar(bar, from..w, l);
+        }
         _ => return None,
     }
     Some(i)
@@ -562,7 +569,8 @@ impl Ink {
         Some((ink, (x0, y0)))
     }
 
-    /// The same shape at twice the detail, its steps made slopes (Scale2x).
+    /// The same shape at twice the detail, its steps made slopes (Scale2x) — but a corner between
+    /// strokes that meet stays one: a plus is no lozenge.
     pub fn twice(&self) -> Ink {
         let mut out = Ink::blank(2 * self.wide, 2 * self.high);
         for y in 0..self.high as i32 {
@@ -571,12 +579,20 @@ impl Ink {
                 let (up, down) = (self.at(x, y - 1), self.at(x, y + 1));
                 let (left, right) = (self.at(x - 1, y), self.at(x + 1, y));
                 let bends = up != down && left != right;
-                let corner = |a: bool, b: bool| if bends && a == b { a } else { here };
+                // (Ink on both sides of an empty dot is a step only if there is none between.)
+                let corner = |a: bool, b: bool, (dx, dy): (i32, i32)| {
+                    let step = !a || !self.at(x + dx, y + dy);
+                    if bends && a == b && step {
+                        a
+                    } else {
+                        here
+                    }
+                };
                 let four = [
-                    corner(up, left),
-                    corner(up, right),
-                    corner(down, left),
-                    corner(down, right),
+                    corner(up, left, (-1, -1)),
+                    corner(up, right, (1, -1)),
+                    corner(down, left, (-1, 1)),
+                    corner(down, right, (1, 1)),
                 ];
                 for (n, ink) in four.into_iter().enumerate() {
                     let (x, y) = (2 * x as usize + n % 2, 2 * y as usize + n / 2);

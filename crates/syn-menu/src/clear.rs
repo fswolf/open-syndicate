@@ -69,10 +69,12 @@ fn old(s: &Indexed) -> Option<Old> {
 fn anew(s: &Indexed, c: u8, strokes: Strokes) -> Option<Clear> {
     let Old { ink, at, colours } = old(s)?;
     let (wide, high) = (2 * ink.wide, 2 * ink.high);
-    // An accent may have half of the rim above it: there is not much room for one.
-    let more = (c >= 0x80 && at.1 > 0) as usize;
-    let (new, top) = match letter(c, wide, high + more, strokes) {
-        Some(new) => (new, 2 * at.1 - more),
+    // An accent may have half of the rim above it: there is not much room for one. And the plus,
+    // three dots high in all, half of it on either side, for strokes as thick as the letters'.
+    let above = ((c >= 0x80 || c == b'+') && at.1 > 0) as usize;
+    let below = (c == b'+') as usize;
+    let (new, top) = match letter(c, wide, high + above + below, strokes) {
+        Some(new) => (new, 2 * at.1 - above),
         None => (ink.twice(), 2 * at.1),
     };
     // The rim is as wide as it was, two of these dots, and its corners round.
@@ -171,6 +173,22 @@ mod tests {
         assert_eq!(dash[5], dash[4]);
         assert_eq!(dash[2], ".,,,,,,,,,,.");
         assert!(dash[8..].iter().all(|r| r == "............"), "{dash:?}");
+    }
+
+    #[test]
+    fn the_plus_is_higher_than_it_was() {
+        // As the bank has it: five dots by three.
+        let plus = [
+            "...,...", ".,,#,,.", ",#####,", ".,,#,,.", "...,...", ".....,.",
+        ];
+        let all = set(b'+', &plus);
+        let now = rows(all[3 + 11].as_ref().unwrap());
+        assert_eq!((now.len(), now[0].len()), (12, 14));
+        let ink = |r: &String| r.replace(',', ".");
+        let now: Vec<_> = now.iter().map(ink).collect();
+        let (arm, bar) = ("......###.....", "...#########..");
+        assert_eq!(now[1..9], [arm, arm, arm, bar, bar, arm, arm, arm]);
+        assert!([0, 9, 10, 11].iter().all(|&y| !now[y].contains('#')));
     }
 
     #[test]
