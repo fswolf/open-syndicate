@@ -338,6 +338,31 @@ pub struct Over {
     pub last: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum What {
+    Person,
+    Vehicle,
+    Weapon,
+}
+
+/// A thing the mouse can be on, and where on the screen it is that (`to` is outside).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    pub ptr: u16,
+    pub what: What,
+    /// The thing's own place on the screen, whatever its frame.
+    pub at: (i32, i32),
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+}
+
+impl Target {
+    pub fn has(&self, (x, y): (u16, u16)) -> bool {
+        let (x, y) = (x as i32, y as i32);
+        x >= self.from.0 && x < self.to.0 && y >= self.from.1 && y < self.to.1
+    }
+}
+
 /// Table 0x5A8BC: the tiles whose things are drawn, as forty rows across
 /// the screen — how many tiles on from the start of the row before, and how
 /// many tiles the row has (each one column on and one row back from the
@@ -369,21 +394,35 @@ impl World {
     /// lists (taken as empty here), and a static in a state above 0x29 keeps
     /// whatever sort key the list's slot last held (taken as x + y).
     pub fn over(&self, view: (i16, i16), mouse: (u16, u16), anims: &AnimSet) -> Over {
-        let drawn = self.scene().listed(view);
         let mut over = Over::default();
-        let (mx, my) = (mouse.0 as i32, mouse.1 as i32);
-        for (i, sx, sy) in drawn {
+        for t in self.targets(view, anims).filter(|t| t.has(mouse)) {
+            match t.what {
+                What::Person => over.person = t.ptr,
+                What::Vehicle => over.vehicle = t.ptr,
+                What::Weapon => over.weapon = t.ptr,
+            }
+            over.last = t.ptr;
+        }
+        over
+    }
+
+    /// All there is on the screen for the mouse to be on, in the order drawn (see `over`).
+    pub fn targets<'a>(
+        &'a self,
+        view: (i16, i16),
+        anims: &'a AnimSet,
+    ) -> impl Iterator<Item = Target> + 'a {
+        let drawn = self.scene().listed(view).into_iter();
+        drawn.filter_map(|(i, sx, sy)| {
             let t = &self.things[i];
-            let spare = match t.body {
-                _ if t.flags & flag::DOWN != 0 => continue,
-                Body::Ped(_) => 4,
-                Body::Car(_) => 0,
-                Body::Weapon(_) => 10,
-                _ => continue,
+            let (what, spare) = match t.body {
+                _ if t.flags & flag::DOWN != 0 => return None,
+                Body::Ped(_) => (What::Person, 4),
+                Body::Car(_) => (What::Vehicle, 0),
+                Body::Weapon(_) => (What::Weapon, 10),
+                _ => return None,
             };
-            let Some(frame) = anims.frames.get(t.frame as usize) else {
-                continue;
-            };
+            let frame = anims.frames.get(t.frame as usize)?;
             // The least x and y of the frame's elements that have a sprite,
             // from 0xFF.
             let (mut left, mut top) = (0xFFi16, 0xFFi16);
@@ -396,20 +435,17 @@ impl World {
                 (e, hops) = (el.next as usize, hops + 1);
             }
             let (x, y) = (sx + left as i32, sy + top as i32);
-            let within = mx >= x - spare
-                && mx < x + frame.width as i32 + spare
-                && my >= y - spare
-                && my < y + frame.height as i32 + spare;
-            if within {
-                match t.body {
-                    Body::Ped(_) => over.person = t.ptr,
-                    Body::Car(_) => over.vehicle = t.ptr,
-                    _ => over.weapon = t.ptr,
-                }
-                over.last = t.ptr;
-            }
-        }
-        over
+            Some(Target {
+                ptr: t.ptr,
+                what,
+                at: (sx, sy),
+                from: (x - spare, y - spare),
+                to: (
+                    x + frame.width as i32 + spare,
+                    y + frame.height as i32 + spare,
+                ),
+            })
+        })
     }
 }
 

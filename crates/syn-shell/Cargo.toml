@@ -17,6 +17,8 @@ fontdue = "0.9"
 # Sound out, behind the "sound" feature (on by default). On Linux it needs
 # the ALSA headers to build: alsa-lib-devel (Fedora), libasound2-dev (Debian).
 cpal = { version = "0.15", optional = true }
+# The controllers, known by SDL's list of them (on Linux by way of crates/libudev-sys).
+gilrs = "0.11"
 
 [features]
 default = ["sound"]

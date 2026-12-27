@@ -6,7 +6,7 @@ use syn_engine::{
     between::{Places, WHOLE},
     blocks::Blocks,
     calendar::Calendar,
-    command::{Button, Input, Ui},
+    command::{weapon_box, Button, Input, Ui, AGENT_BOX, GROUP_BAR},
     cutaway::Cutaway,
     ending::{bit, PACE},
     glow::{Glow, Lamp, Light},
@@ -14,7 +14,8 @@ use syn_engine::{
     orders::Order,
     pace::{Keys, Limiter, Switches},
     panel::{self, Draw},
-    pick, pointer,
+    pick::{self, Target},
+    pointer,
     reach::Hints,
     scanner,
     screen::{self, Art, Mark, Tiles},
@@ -198,6 +199,14 @@ pub struct Mission {
     gone: bool,
     /// Escape was down at the last look, and Space.
     were: (bool, bool),
+}
+
+/// A button of the panel: an agent's box, the bar between one and all, a weapon's box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum On {
+    Agent(usize),
+    Group,
+    Weapon(usize),
 }
 
 /// How a network game keeps up with the turns that come.
@@ -903,6 +912,30 @@ impl Mission {
             at: on.at,
             ..Input::default()
         };
+    }
+
+    /// All there is on the screen for the mouse to be on, as the last pass left it.
+    pub fn targets(&self) -> Vec<Target> {
+        let w = &self.world;
+        w.targets(w.view, &self.files.anims).collect()
+    }
+
+    /// A button of the panel clicked with the mouse left where it is, for whoever has none
+    /// (**not the original's**; what comes of it is). False: another click waits, or a button of
+    /// the mouse is down; then nothing is done.
+    pub fn click_panel(&mut self, b: Button, on: On) -> bool {
+        let (x, y, w, h) = match on {
+            On::Agent(n) => AGENT_BOX[n],
+            On::Group => GROUP_BAR,
+            On::Weapon(n) => weapon_box(n),
+        };
+        let ui = &mut self.ui;
+        let free = ui.left_click == 0 && ui.right_click == 0 && !ui.left_held && !ui.right_held;
+        if free {
+            ui.press(b, (x + w / 2, y + h / 2));
+            ui.release(b);
+        }
+        free
     }
 
     /// The point of the map under the mouse, as the last pass found it.

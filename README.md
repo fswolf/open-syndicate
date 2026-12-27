@@ -25,7 +25,7 @@
 > **No game data is included.** You need your own copy of Syndicate. Open Syndicate replaces the
 > game's program, not its world: every map, agent, sound and briefing comes from your copy.
 
-> **0.8.0 is an early test release.** The whole game is in, and its rules have been checked at length
+> **0.8.4 is an early test release.** The whole game is in, and its rules have been checked at length
 > against the original, but few people have played it through yet, and the Windows and macOS builds
 > have been compiled but not played. Save often, and please [report what goes wrong](../../issues).
 
@@ -53,6 +53,8 @@ that vanishes the moment it walks indoors. Open Syndicate runs the game natively
   them. See [below](#see-through-buildings).
 - **A free mouse.** The pointer moves as fast as your hand. The original redrew it about ten times
   a second between missions.
+- **A controller, if you like.** The whole game plays from the sofa or on a Steam Deck. See
+  [below](#with-a-controller).
 - **Sharp at any size.** Any window or the whole screen, with a choice of scaling, shape and filter.
 - **Smoother and clearer.** Movement as fluid as your monitor allows, letters drawn anew at twice the
   detail, and fires and explosions that light up the street. Each can be turned off.
@@ -220,6 +222,55 @@ time (it isn't notarized).
 
 On a Mac or a laptop, the F keys may need **Fn**.
 
+### With a controller
+
+Plug it in, whenever you like, and use it: Xbox, PlayStation, Switch and most others. The buttons below go
+by the names on an Xbox one. The mouse and the keyboard work beside it, and whichever you touched last has
+the pointer.
+
+| In a mission | |
+|---|---|
+| **Left stick** | the pointer; pushed against the edge of the screen it moves the view |
+| **Right stick** | move the view |
+| **A** | left click: go there, follow, pick up, get in or out |
+| **Right trigger** | shoot (hold it for guns that keep firing) |
+| **Both triggers** | panic |
+| **D-pad** | agent 1 up, 2 right, 3 down, 4 left |
+| **LB, RB** | the weapon before, the weapon after |
+| **X** | put the weapon away, or take it out again |
+| **Y** | orders to all four, or to one |
+| **B** | show the agent you've chosen |
+| **Start** | stop, with the options up (with others it goes on); leave a mission that is won or lost |
+| **Back** | abandon the mission. You're asked first |
+
+The bars under an agent are set as with the mouse: hold **A** on one and move the stick.
+
+| In the menus | |
+|---|---|
+| **D-pad** | from one button to the next |
+| **Left stick, A** | the pointer, and a click |
+| **Right trigger** | right click: hold it to drag a weapon to another agent |
+| **B** | back (on the start screen **Back** closes the game) |
+| **Y** | **ACCEPT** |
+| **Start** | the options |
+
+**Aim help** slows the pointer down over people and things, and keeps it on whoever you left it on as they
+walk. That and the pointer's speed are in the options, under **Controller**. Names and addresses still take
+a keyboard, or your system's one on the screen.
+
+#### Steam Deck
+
+1. In Desktop Mode, download the Linux package, unpack it, put your `syndicate` folder in it, and start the
+   game once to see that it finds everything.
+2. Run `./install-desktop.sh`. Open Syndicate is then in the app menu: right click it there and take
+   **Add to Steam**.
+3. Back in Gaming Mode, open its page, press the controller icon, and pick the template
+   **Gamepad with Mouse Trackpad**. (Without that Steam gives you a keyboard's layout.)
+
+The right trackpad is then a mouse, which is the best way to aim, and everything else is as above.
+**Steam + X** brings up the keyboard, for naming a saved game. The Deck's screen is exactly twice the
+original's 640 × 400, so every pixel is the same size.
+
 ## Options
 
 <table>
@@ -253,6 +304,8 @@ On a Mac or a laptop, the F keys may need **Fn**.
   graph in research) stay as they are.
 - **F10 quick exit:** off, **F10** does nothing. On, it's the original's way out to DOS: it drops the
   mission you're in, or closes the game from the menus, at once and without asking. Nothing is saved.
+
+- **Controller:** the pointer's speed, and aim help. See [above](#with-a-controller).
 
 They're kept in `~/.config/open-syndicate` (`%APPDATA%\open-syndicate` on Windows).
 
@@ -309,6 +362,7 @@ been compared with the original far more than it has been played, so reports are
 | Sounds and music, by the original's rules of what cuts off what | ✅ |
 | English, French, Italian, German and Spanish, in the original's own words | ✅ |
 | The original's cheats | ✅ |
+| Controllers, in all of it | ✅ |
 
 </details>
 
@@ -316,7 +370,6 @@ been compared with the original far more than it has been played, so reports are
 <summary><b>Not there yet</b></summary>
 
 - Computer syndicates in a multiplayer match.
-- Controllers.
 
 </details>
 
@@ -328,6 +381,8 @@ been compared with the original far more than it has been played, so reports are
 - The options (F12), and the picture's scaling.
 - **ACCEPT** on the company's screen keeps a logo or a name you haven't pressed **OK** on. The original drops it
   without a word.
+- Discord, if it's running, shows which mission you're on and how many of you are playing. No names or addresses are
+  sent. **F12 → Game → Show in Discord** turns it off.
 - **F10**, the original's instant way out, does nothing unless you turn it on.
 - Multiplayer goes over TCP/IP and waits for nobody; the original wanted NetBIOS, and stood still for
   whoever was slowest. Playing the campaign together is all new.
@@ -376,7 +431,7 @@ cargo run --release -p syn-game -- ~/Games/syndicate   # or give it the folder
 Without sound: `cargo run --release -p syn-game --no-default-features`.
 
 **Packages.** Every push to `main` builds the Linux, Windows and macOS packages on GitHub Actions
-(download them from the run's page), and pushing a tag like `v0.8.0` publishes them as a release.
+(download them from the run's page), and pushing a tag like `v0.8.4` publishes them as a release.
 To make them on your own Linux machine:
 
 ```sh

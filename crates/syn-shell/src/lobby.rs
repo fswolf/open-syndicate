@@ -167,6 +167,8 @@ pub struct Panel {
     pub address: String,
     /// What went wrong, or is going on: under everything.
     pub said: String,
+    /// It is a controller that is told what to press.
+    pub by_pad: bool,
     /// The field or button the keys are at, by its place among them.
     at: usize,
     over: Option<Press>,
@@ -404,6 +406,13 @@ impl Panel {
         }
         let lobby = matches!(view, View::Lobby { .. });
         let (said, c) = match self.said.is_empty() {
+            true if self.by_pad => (
+                match lobby {
+                    true => "D-pad next  \u{00B7}  A take",
+                    false => "B back  \u{00B7}  D-pad next  \u{00B7}  A take",
+                },
+                colour::DIM,
+            ),
             true if lobby => ("Tab next  \u{00B7}  Enter take", colour::DIM),
             true => (
                 "Esc back  \u{00B7}  Tab next  \u{00B7}  Enter take",

@@ -609,6 +609,26 @@ impl Menu {
         self.screen
     }
 
+    /// Where on the screen that is on a click does something, in the mouse's own reckoning: what
+    /// whoever has no mouse goes to from one to the next. (Not the original's; a corner's own
+    /// pixels are not in it, as with its own.) None while a way to or from it is shown.
+    pub fn spots(&self) -> Vec<[u16; 4]> {
+        if !self.listens() {
+            return Vec::new();
+        }
+        let game = &self.game;
+        match &self.room {
+            None => main_menu::spots(self.lines()),
+            Some(Room::Map(map)) => map.spots(game),
+            Some(Room::Brief(brief)) => brief.spots(),
+            Some(Room::Team(team)) => team.spots(game),
+            Some(Room::Research(lab)) => lab.spots(game),
+            Some(Room::Debrief(_)) => Debrief::spots(game),
+            Some(Room::Saves(_)) => Saves::spots(),
+            Some(Room::Configure(configure)) => configure.spots(),
+        }
+    }
+
     /// Something is held by the mouse, and in nobody's hands: the campaign must not be changed
     /// under it.
     pub fn holding(&self) -> bool {

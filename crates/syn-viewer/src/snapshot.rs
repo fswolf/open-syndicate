@@ -153,7 +153,7 @@ pub(super) fn snapshot(args: &[String]) -> Result<()> {
             o.page = options::Page::Video;
         }
         o.row = row.parse().unwrap_or(0).min(3);
-        o.draw(&mut buf, (w, h), &v.settings, &text::Font::new());
+        o.draw(&mut buf, (w, h), &v.settings, &text::Font::new(), false);
     }
     let mut out = format!("P6 {w} {h} 255\n").into_bytes();
     for px in buf {

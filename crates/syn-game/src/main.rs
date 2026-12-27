@@ -21,8 +21,10 @@
 
 mod game;
 mod gamedir;
+mod hand;
 mod intro;
 mod keys;
+mod pads;
 
 use anyhow::Result;
 use game::Game;
@@ -33,6 +35,7 @@ use std::{
 };
 use syn_engine::command::Button;
 use syn_shell::cursor::Shape;
+use syn_shell::discord::Presence;
 use syn_shell::lobby;
 use syn_shell::options::{self, Options};
 use syn_shell::settings::Pointer;
@@ -40,7 +43,7 @@ use syn_shell::{audio, scale, text, BG};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{ElementState, KeyEvent, MouseButton, WindowEvent},
+    event::{ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
     window::{CursorIcon, CustomCursor, Fullscreen, Icon, Window, WindowId},
@@ -53,6 +56,9 @@ const TURN: Duration = Duration::from_micros(1_000_000 / 70);
 /// so many times a second.
 const SHOWN: std::ops::RangeInclusive<u32> = 50..=240;
 
+/// How often it is looked at what is on, for Discord.
+const TOLD: Duration = Duration::from_secs(1);
+
 struct App {
     game: Game,
     window: Option<Rc<Window>>,
@@ -64,16 +70,32 @@ struct App {
     mouse: (f64, f64),
     /// When the game last had a turn.
     turned: Instant,
+    /// The controllers.
+    pads: pads::Held,
     /// The time between two pictures of the monitor's.
     refresh: Duration,
     /// The cursor as it was set last.
     seen: Seen,
     clipboard: Option<arboard::Clipboard>,
+    /// A button of the mouse is down.
+    dragging: bool,
     shift: bool,
     control: bool,
     /// The key that something laid over the game took last. Held on when that is gone, it is
     /// not the game's until it has come up.
     spent: Option<KeyCode>,
+    /// What Discord is told, and when it was looked at last whether that is still so.
+    presence: Presence,
+    told: Option<Instant>,
+}
+
+/// A key going down or coming up, and what is typed with it.
+struct Pressed<'a> {
+    code: KeyCode,
+    down: bool,
+    /// It has been down a while, and the keyboard says so again.
+    repeat: bool,
+    text: Option<&'a str>,
 }
 
 /// What the mouse's cursor is.
@@ -140,6 +162,7 @@ impl App {
     fn redraw(&mut self) {
         let (ww, wh) = self.win_size();
         let rect = self.place();
+        let pointer = self.pad_pointer(rect);
         let Some(surface) = self.surface.as_mut() else {
             return;
         };
@@ -167,7 +190,7 @@ impl App {
         );
         g.draw_start(&mut buf, ww, rect, &self.font);
         if let Some(notice) = &g.notice {
-            notice_box(&mut buf, (ww, wh), &self.font, notice);
+            notice_box(&mut buf, (ww, wh), &self.font, notice, g.by_pad);
         }
         if let Some((panel, view)) = g.lobby() {
             panel.draw(&mut buf, (ww, wh), &view, &self.font);
@@ -177,9 +200,12 @@ impl App {
         if let Some(ask) = g.asking() {
             ask.draw(&mut buf, (ww, wh), &self.font);
         }
+        if let Some((image, at)) = &pointer {
+            image.lay(&mut buf, ww, *at);
+        }
         if self.options.open {
             self.options
-                .draw(&mut buf, (ww, wh), &g.settings, &self.font);
+                .draw(&mut buf, (ww, wh), &g.settings, &self.font, g.by_pad);
         }
         buf.present().ok();
     }
@@ -195,7 +221,10 @@ impl App {
             Pointer::Picture => None,
         };
         let over = self.covered();
-        let now = if over || self.game.notice.is_some() {
+        let now = if self.game.by_pad {
+            // (The pointer is drawn: `pad_pointer`.)
+            Seen::None
+        } else if over || self.game.notice.is_some() {
             Seen::System
         } else {
             ours.map_or(Seen::None, |shape| Seen::Ours(shape, rect))
@@ -252,21 +281,22 @@ impl App {
         self.game.look_again();
     }
 
-    fn key(&mut self, event: &KeyEvent, code: KeyCode, el: &ActiveEventLoop) {
-        let (down, repeat) = (event.state == ElementState::Pressed, event.repeat);
+    fn key(&mut self, key: Pressed, el: &ActiveEventLoop) {
         let covered = self.covered();
-        if repeat && !covered && self.spent == Some(code) {
+        if key.repeat && !covered && self.spent == Some(key.code) {
             return;
         }
-        self.key_to(event, code, el);
-        if down && !repeat {
+        self.key_to(&key, el);
+        if key.down && !key.repeat {
             // (The one that brought it up is spent, too.)
-            self.spent = (covered || self.covered()).then_some(code);
+            self.spent = (covered || self.covered()).then_some(key.code);
         }
     }
 
-    fn key_to(&mut self, event: &KeyEvent, code: KeyCode, el: &ActiveEventLoop) {
-        let (down, repeat) = (event.state == ElementState::Pressed, event.repeat);
+    fn key_to(&mut self, key: &Pressed, el: &ActiveEventLoop) {
+        let Pressed {
+            code, down, repeat, ..
+        } = *key;
         if down && !repeat && code == KeyCode::F11 {
             self.game.settings.fullscreen = !self.game.settings.fullscreen;
             self.apply();
@@ -311,7 +341,7 @@ impl App {
             if again && code != KeyCode::Space {
                 return;
             }
-            return self.lobby_key(event, code);
+            return self.lobby_key(key);
         }
         if down && self.game.choosing() {
             // (Held down it is one press here, too.)
@@ -330,7 +360,7 @@ impl App {
         if let Some(byte) = keys::scan(code) {
             self.game.key(byte, down);
         }
-        if let (true, Some(c)) = (down, keys::letter(code, event.text.as_deref())) {
+        if let (true, Some(c)) = (down, keys::letter(code, key.text)) {
             self.game.letter(c);
         }
     }
@@ -338,8 +368,8 @@ impl App {
 
 impl App {
     /// A key or a letter while the lobby is up.
-    fn lobby_key(&mut self, event: &KeyEvent, code: KeyCode) {
-        let key = match code {
+    fn lobby_key(&mut self, key: &Pressed) {
+        let key = match key.code {
             KeyCode::Tab if self.shift => lobby::Key::Before,
             KeyCode::ArrowUp => lobby::Key::Before,
             KeyCode::Tab | KeyCode::ArrowDown => lobby::Key::Next,
@@ -355,7 +385,7 @@ impl App {
                 return;
             }
             _ => {
-                if let Some(text) = event.text.as_deref().filter(|_| !self.control) {
+                if let Some(text) = key.text.filter(|_| !self.control) {
                     self.game.typed(text, false);
                 }
                 return;
@@ -363,6 +393,63 @@ impl App {
         };
         if let Some(act) = self.game.lobby_key(key) {
             self.act(act);
+        }
+    }
+
+    fn outside(&self, x: f64, y: f64) -> bool {
+        let (w, h) = self.win_size();
+        !(0.0..w as f64).contains(&x) || !(0.0..h as f64).contains(&y)
+    }
+
+    /// The mouse gone from the window is not a mouse held against a mission's edge, which would
+    /// move the view: it rests in the middle.
+    fn mouse_gone(&mut self) {
+        self.pads.mouse_gone();
+        if self.game.in_mission() && !self.game.by_pad {
+            let (w, h) = self.win_size();
+            self.mouse = (w as f64 / 2.0, h as f64 / 2.0);
+            let at = self.game_mouse();
+            self.game.moved(at);
+        }
+    }
+
+    /// One of the mouse's buttons goes down or comes up.
+    fn mouse_button(&mut self, b: Button, down: bool, el: &ActiveEventLoop) {
+        if self.options.open {
+            if b == Button::Right {
+                return;
+            }
+            let at = (self.mouse.0 as f32, self.mouse.1 as f32);
+            let win = self.win_size();
+            let done = match down {
+                true => self.options.press(at, win, &mut self.game.settings),
+                false => self.options.release(),
+            };
+            self.settle(done, el);
+            self.request();
+        } else if down && self.game.asking().is_some() {
+            if b == Button::Left {
+                let at = (self.mouse.0 as f32, self.mouse.1 as f32);
+                self.game.ask_press(at, self.win_size());
+                self.request();
+            }
+        } else if down && self.game.lobby().is_some() {
+            if b == Button::Left {
+                let at = (self.mouse.0 as f32, self.mouse.1 as f32);
+                if let Some(act) = self.game.lobby_press(at, self.win_size()) {
+                    self.act(act);
+                }
+                self.request();
+            }
+        } else if down && self.game.choosing() {
+            if b == Button::Left {
+                let at = (self.mouse.0 as f32, self.mouse.1 as f32);
+                self.game.start_press(at, self.place());
+                self.request();
+            }
+        } else {
+            let at = self.game_mouse();
+            self.game.button(b, down, at);
         }
     }
 
@@ -395,16 +482,27 @@ fn overlay_key(code: KeyCode) -> Option<options::Key> {
         KeyCode::ArrowLeft => options::Key::Left,
         KeyCode::ArrowRight => options::Key::Right,
         KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => options::Key::Take,
-        KeyCode::Tab => options::Key::Turn,
+        KeyCode::Tab | KeyCode::PageDown => options::Key::Turn,
+        KeyCode::PageUp => options::Key::TurnBack,
         KeyCode::Escape | KeyCode::F12 => options::Key::Back,
         _ => return None,
     })
 }
 
 /// The notice: a box in the window's middle, in the options' own look.
-fn notice_box(buf: &mut [u32], (ww, wh): (usize, usize), font: &text::Font, words: &str) {
+fn notice_box(
+    buf: &mut [u32],
+    (ww, wh): (usize, usize),
+    font: &text::Font,
+    words: &str,
+    by_pad: bool,
+) {
     let px = (wh as f32 / 30.0).clamp(14.0, 28.0);
-    let lines = [words, "Enter: back to the main menu.   F12: the options."];
+    let ways = match by_pad {
+        true => "A: back to the main menu.   Start: the options.",
+        false => "Enter: back to the main menu.   F12: the options.",
+    };
+    let lines = [words, ways];
     let wide = lines.iter().map(|l| font.width(l, px)).fold(0.0, f32::max);
     let (bw, bh) = ((wide + 3.0 * px) as usize, (5.0 * px) as usize);
     let (x0, y0) = (ww.saturating_sub(bw) / 2, wh.saturating_sub(bh) / 2);
@@ -473,9 +571,13 @@ impl ApplicationHandler for App {
                 self.look_at_monitor();
                 self.request();
             }
-            WindowEvent::Moved(_)
-            | WindowEvent::Focused(true)
-            | WindowEvent::ScaleFactorChanged { .. } => self.look_at_monitor(),
+            WindowEvent::Focused(true) => {
+                self.pads.ours = true;
+                self.look_at_monitor();
+            }
+            WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.look_at_monitor()
+            }
             WindowEvent::ModifiersChanged(m) => {
                 let m = m.state();
                 // (The Mac's own key for it, too.)
@@ -483,7 +585,13 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    self.key(&event, code, el);
+                    let key = Pressed {
+                        code,
+                        down: event.state == ElementState::Pressed,
+                        repeat: event.repeat,
+                        text: event.text.as_deref(),
+                    };
+                    self.key(key, el);
                     self.request();
                 }
             }
@@ -494,54 +602,27 @@ impl ApplicationHandler for App {
                     MouseButton::Right => Button::Right,
                     _ => return,
                 };
-                if self.options.open {
-                    if b == Button::Right {
-                        return;
-                    }
-                    let at = (self.mouse.0 as f32, self.mouse.1 as f32);
-                    let win = self.win_size();
-                    let done = match down {
-                        true => self.options.press(at, win, &mut self.game.settings),
-                        false => self.options.release(),
-                    };
-                    self.settle(done, el);
-                    self.request();
-                } else if down && self.game.asking().is_some() {
-                    if b == Button::Left {
-                        let at = (self.mouse.0 as f32, self.mouse.1 as f32);
-                        self.game.ask_press(at, self.win_size());
-                        self.request();
-                    }
-                } else if down && self.game.lobby().is_some() {
-                    if b == Button::Left {
-                        let at = (self.mouse.0 as f32, self.mouse.1 as f32);
-                        if let Some(act) = self.game.lobby_press(at, self.win_size()) {
-                            self.act(act);
-                        }
-                        self.request();
-                    }
-                } else if down && self.game.choosing() {
-                    if b == Button::Left {
-                        let at = (self.mouse.0 as f32, self.mouse.1 as f32);
-                        self.game.start_press(at, self.place());
-                        self.request();
-                    }
-                } else {
-                    let at = self.game_mouse();
-                    self.game.button(b, down, at);
-                }
+                self.dragging = down;
+                self.taken_up(false);
+                self.mouse_button(b, down, el);
             }
-            WindowEvent::Focused(false) => self.game.let_go(),
-            // The mouse gone from the window is not a mouse held against a
-            // mission's edge, which would move the view: it rests in the
-            // middle.
-            WindowEvent::CursorLeft { .. } if self.game.in_mission() => {
-                let (w, h) = self.win_size();
-                self.mouse = (w as f64 / 2.0, h as f64 / 2.0);
-                let at = self.game_mouse();
-                self.game.moved(at);
+            WindowEvent::Focused(false) => {
+                self.dragging = false;
+                self.pads_let_go(el);
+                self.game.let_go();
+            }
+            WindowEvent::CursorLeft { .. } => self.mouse_gone(),
+            // (X says where it is as the window gets the keyboard, wherever that is. With a
+            // button down it may go out, and moves a mission's view or a slider.)
+            WindowEvent::CursorMoved { position, .. }
+                if self.outside(position.x, position.y) && !self.dragging =>
+            {
+                self.mouse_gone();
             }
             WindowEvent::CursorMoved { position, .. } => {
+                if !self.mouse_moves((position.x, position.y)) {
+                    return;
+                }
                 self.mouse = (position.x, position.y);
                 if self.options.open {
                     let at = (position.x as f32, position.y as f32);
@@ -580,6 +661,9 @@ impl ApplicationHandler for App {
             let next = self.turned + self.beat();
             self.turned = if now < next + self.beat() { next } else { now };
         }
+        if due {
+            self.pads_turn(now, el);
+        }
         if due && (!self.options.open || self.game.networked()) {
             if self.game.turn() {
                 self.request();
@@ -597,6 +681,11 @@ impl ApplicationHandler for App {
             }
         }
         self.cursor(el);
+        if self.told.is_none_or(|t| now - t >= TOLD) {
+            self.told = Some(now);
+            let shown = self.game.settings.discord;
+            self.presence.show(shown.then(|| self.game.doing()));
+        }
         el.set_control_flow(ControlFlow::WaitUntil(self.turned + self.beat()));
     }
 }
@@ -616,12 +705,16 @@ fn run() -> Result<()> {
         scaler: scale::Scaler::default(),
         mouse: (0.0, 0.0),
         turned: Instant::now(),
+        pads: pads::Held::new(),
         refresh: TURN,
         seen: Seen::System,
         clipboard: None,
+        dragging: false,
         shift: false,
         control: false,
         spent: None,
+        presence: Presence::default(),
+        told: None,
     };
     EventLoop::new()?.run_app(&mut app)?;
     Ok(())

@@ -14,7 +14,9 @@ use crate::campaign::Campaign;
 use crate::deal::Deal;
 use crate::gear::{Gear, MODS, MOD_NAMES};
 use crate::input::Input;
-use crate::lists::{closer_mod, closer_weapon, lines, list, list_line, Place, LOWER, RIGHT};
+use crate::lists::{
+    closer_mod, closer_weapon, line_spots, lines, list, list_line, Place, LOWER, RIGHT,
+};
 use crate::page::{inside, key_down, line, under, Page, Places};
 use crate::pen::{Pen, CANCEL_WORD, LETTERS, LISTED, TOLD};
 use crate::{Error, Screen};
@@ -222,6 +224,31 @@ impl Lab {
         }
         pen.pointer();
         Ok(to)
+    }
+
+    /// `Menu::spots`.
+    pub(crate) fn spots(&self, game: &Campaign) -> Vec<[u16; 4]> {
+        let research = &game.calendar.research;
+        let place = |id: u8| PLACES[id as usize].0;
+        let mut all = vec![
+            place(MODS_TAB),
+            place(EQUIP_TAB),
+            place(ACCEPT),
+            place(MENU),
+        ];
+        if research.kind != 0 && !self.asked {
+            all.extend([place(MORE), place(LESS)]);
+        }
+        let progress = progress(research, self.equip);
+        match self.looked_at {
+            0 => all.extend(line_spots(progress, &RIGHT, 0)),
+            _ => all.push(LOWER),
+        }
+        match self.asked {
+            true => all.extend([BEGIN, CLOSE]),
+            false => all.extend(line_spots(progress, &OPEN, self.picked + 1)),
+        }
+        all
     }
 
     /// 0x359E6: a click on the left. What it is on is told by where the

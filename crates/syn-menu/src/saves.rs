@@ -206,6 +206,11 @@ impl Saves {
         Some(Screen::MainMenu)
     }
 
+    /// `Menu::spots`.
+    pub(crate) fn spots() -> Vec<[u16; 4]> {
+        PLACES[..NONE as usize].iter().map(|p| p.0).collect()
+    }
+
     /// 0x38350: the game of a place, if there is one.
     fn load(&self, game: &mut Campaign, n: usize, trouble: &mut Option<String>) {
         let Some(path) = self.dir.as_deref().map(|d| file(d, n)) else {

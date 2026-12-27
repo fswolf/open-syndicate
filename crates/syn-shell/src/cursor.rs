@@ -66,6 +66,25 @@ impl Shape {
     }
 }
 
+impl Image {
+    /// Laid over a window's picture `w` wide, what it points with at a place there. What is past
+    /// the edge is not drawn.
+    pub fn lay(&self, buf: &mut [u32], w: usize, (x, y): (i32, i32)) {
+        let (x, y) = (x - self.at.0 as i32, y - self.at.1 as i32);
+        let rows = self.rgba.chunks_exact(4 * self.width.max(1) as usize);
+        for (row, y) in rows.zip(y..) {
+            for (dot, x) in row.chunks_exact(4).zip(x..) {
+                if dot[3] == 0 || x < 0 || x >= w as i32 || y < 0 {
+                    continue;
+                }
+                if let Some(at) = buf.get_mut(y as usize * w + x as usize) {
+                    *at = dot[..3].iter().fold(0, |all, &c| all << 8 | c as u32);
+                }
+            }
+        }
+    }
+}
+
 /// For each of `size` pixels, `by` of which are one of `n`: which of those it
 /// lies on and with how much of itself.
 fn covers(n: usize, size: usize, by: f64) -> Vec<Vec<(usize, f64)>> {
@@ -122,6 +141,21 @@ mod tests {
         s.pixels[1] = Some(0x0000FE);
         let i = s.image((1.5, 1.0)).unwrap();
         assert_eq!(i.rgba[4..8], [128, 64, 127, 255]);
+    }
+
+    #[test]
+    fn it_is_laid_with_its_point_where_it_points() {
+        let i = shape().image((1.0, 1.0)).unwrap();
+        // (Its one pixel that is there is left of the one that points.)
+        let mut buf = [0; 6];
+        i.lay(&mut buf, 3, (2, 1));
+        assert_eq!(buf, [0, 0, 0, 0, 0xFF8000, 0]);
+        // Past an edge it is not on the other side.
+        for at in [(0, 1), (4, 0), (1, 2), (1, -1)] {
+            let mut buf = [0; 6];
+            i.lay(&mut buf, 3, at);
+            assert_eq!(buf, [0; 6], "{at:?}");
+        }
     }
 
     #[test]

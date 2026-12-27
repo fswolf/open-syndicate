@@ -189,6 +189,12 @@ pub struct Settings {
     pub clear_font: bool,
     /// Whether F10 leaves a mission, or the program, there and then, as in the original.
     pub quick_exit: bool,
+    /// Whether Discord, if it is there, is told what is played (`discord`).
+    pub discord: bool,
+    /// How fast a controller's stick moves the pointer, 0 to 100, and whether it is helped to
+    /// stay on people and things.
+    pub pad_speed: u8,
+    pub pad_help: bool,
 }
 
 impl Default for Settings {
@@ -213,6 +219,9 @@ impl Default for Settings {
             reach: true,
             clear_font: true,
             quick_exit: false,
+            discord: true,
+            pad_speed: 50,
+            pad_help: true,
         }
     }
 }
@@ -233,7 +242,7 @@ impl Settings {
         format!(
             "# Open Syndicate: the options overlay's settings.\n\
              version = {VERSION}\nmaster = {}\nmusic = {}\neffects = {}\ninterface = {}\n\
-             scaling = {}\naspect = {}\nfilter = {}\npointer = {}\nhidden = {}\nfullscreen = {}\ncampaign = {}\nlanguage = {}\nintro = {}\nsmooth = {}\nglow = {}\nreach = {}\nclear-font = {}\nquick-exit = {}\n",
+             scaling = {}\naspect = {}\nfilter = {}\npointer = {}\nhidden = {}\nfullscreen = {}\ncampaign = {}\nlanguage = {}\nintro = {}\nsmooth = {}\nglow = {}\nreach = {}\nclear-font = {}\nquick-exit = {}\ndiscord = {}\npad-speed = {}\npad-help = {}\n",
             self.master,
             self.music,
             self.effects,
@@ -251,7 +260,10 @@ impl Settings {
             self.glow,
             self.reach,
             self.clear_font,
-            self.quick_exit
+            self.quick_exit,
+            self.discord,
+            self.pad_speed,
+            self.pad_help
         )
     }
 
@@ -290,6 +302,9 @@ impl Settings {
                     "reach" => s.reach = value.parse().ok()?,
                     "clear-font" => s.clear_font = value.parse().ok()?,
                     "quick-exit" => s.quick_exit = value.parse().ok()?,
+                    "discord" => s.discord = value.parse().ok()?,
+                    "pad-speed" => s.pad_speed = level()?,
+                    "pad-help" => s.pad_help = value.parse().ok()?,
                     _ => return None,
                 }
                 Some(())
@@ -453,6 +468,9 @@ mod tests {
             reach: false,
             clear_font: false,
             quick_exit: true,
+            discord: false,
+            pad_speed: 85,
+            pad_help: false,
         };
         assert_eq!(Settings::from_text(&s.text()), (s, vec![]));
         let d = Settings::default();

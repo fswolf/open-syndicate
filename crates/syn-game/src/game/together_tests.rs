@@ -811,6 +811,12 @@ fn the_guest_chooses_the_mission() {
     until(all, "her back", |g| notes(g[1])[0].ends_with("hosting"));
     begin(&mut a, &mut b);
     same_turn(&mut a, &mut b);
+    let told = b.doing();
+    assert_eq!(told.details, format!("Syndicate: {there}"));
+    assert_eq!(
+        (told.state.as_str(), told.party),
+        ("Co-op mission", Some((2, 4)))
+    );
     for g in [&a, &b] {
         let game = &g.menu.game;
         assert_eq!((game.picked, game.calendar.here), (NEXT.0, NEXT.0));

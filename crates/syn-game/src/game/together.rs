@@ -452,8 +452,9 @@ impl Game {
         let slow = (0..t.players).filter(|&n| t.here[n] && !t.enough[n]);
         let slow: Vec<&str> = slow.filter_map(|n| Some(names.get(n)?.as_str())).collect();
         Some(format!(
-            "Waiting for {}. Escape again: do not wait.",
-            slow.join(", ")
+            "Waiting for {}. {} again: do not wait.",
+            slow.join(", "),
+            if self.by_pad { "Back" } else { "Escape" }
         ))
     }
 

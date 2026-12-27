@@ -5,6 +5,7 @@
 //! Where everything is comes from one reckoning (`Layout`), which the
 //! drawing and the mouse both go by.
 
+use crate::discord;
 use crate::settings::{Aspect, Choice, Filter, Hidden, Language, Pointer, Scaling, Settings};
 use crate::text::{mix, Font};
 
@@ -40,12 +41,14 @@ pub enum Page {
     Audio,
     Video,
     Game,
+    Controller,
 }
 
-const PAGES: [(Page, &str); 3] = [
+const PAGES: [(Page, &str); 4] = [
     (Page::Audio, "Audio"),
     (Page::Video, "Video"),
     (Page::Game, "Game"),
+    (Page::Controller, "Controller"),
 ];
 
 /// A line of a page: one setting.
@@ -68,6 +71,9 @@ pub enum Item {
     Smooth,
     ClearFont,
     QuickExit,
+    Discord,
+    PadSpeed,
+    PadHelp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,13 +131,22 @@ impl Page {
                 Item::Reach,
                 Item::Fullscreen,
             ],
-            Page::Game => &[
-                Item::Language,
-                Item::Intro,
-                Item::Smooth,
-                Item::ClearFont,
-                Item::QuickExit,
-            ],
+            Page::Controller => &[Item::PadSpeed, Item::PadHelp],
+            Page::Game => {
+                const ALL: &[Item] = &[
+                    Item::Language,
+                    Item::Intro,
+                    Item::Smooth,
+                    Item::ClearFont,
+                    Item::QuickExit,
+                    Item::Discord,
+                ];
+                // (Of Discord only where there is something for it to show.)
+                match discord::application() {
+                    Some(_) => ALL,
+                    None => &ALL[..ALL.len() - 1],
+                }
+            }
         }
     }
 }
@@ -139,7 +154,9 @@ impl Page {
 impl Item {
     fn kind(self) -> Kind {
         match self {
-            Item::Master | Item::Music | Item::Effects | Item::Interface => Kind::Slider,
+            Item::Master | Item::Music | Item::Effects | Item::Interface | Item::PadSpeed => {
+                Kind::Slider
+            }
             Item::Scaling
             | Item::Aspect
             | Item::Filter
@@ -152,7 +169,9 @@ impl Item {
             | Item::Intro
             | Item::Smooth
             | Item::ClearFont
-            | Item::QuickExit => Kind::Switch,
+            | Item::QuickExit
+            | Item::Discord
+            | Item::PadHelp => Kind::Switch,
         }
     }
 
@@ -175,6 +194,9 @@ impl Item {
             Item::Smooth => "Smooth movement",
             Item::ClearFont => "Clearer font",
             Item::QuickExit => "F10 quick exit",
+            Item::Discord => "Show in Discord",
+            Item::PadSpeed => "Pointer speed",
+            Item::PadHelp => "Aim help",
         }
     }
 
@@ -185,6 +207,7 @@ impl Item {
             Item::Music => &mut s.music,
             Item::Effects => &mut s.effects,
             Item::Interface => &mut s.interface,
+            Item::PadSpeed => &mut s.pad_speed,
             _ => return None,
         })
     }
@@ -198,6 +221,8 @@ impl Item {
             Item::Reach => s.reach,
             Item::ClearFont => s.clear_font,
             Item::QuickExit => s.quick_exit,
+            Item::Discord => s.discord,
+            Item::PadHelp => s.pad_help,
             _ => s.fullscreen,
         }
     }
@@ -217,7 +242,9 @@ impl Item {
             | Item::Intro
             | Item::Smooth
             | Item::ClearFont
-            | Item::QuickExit => if self.on(s) { "On" } else { "Off" }.into(),
+            | Item::QuickExit
+            | Item::Discord
+            | Item::PadHelp => if self.on(s) { "On" } else { "Off" }.into(),
             _ => self
                 .level(&mut copy)
                 .map_or(String::new(), |v| v.to_string()),
@@ -241,6 +268,8 @@ impl Item {
             Item::Reach => s.reach = !s.reach,
             Item::ClearFont => s.clear_font = !s.clear_font,
             Item::QuickExit => s.quick_exit = !s.quick_exit,
+            Item::Discord => s.discord = !s.discord,
+            Item::PadHelp => s.pad_help = !s.pad_help,
             _ => {
                 if let Some(v) = self.level(s) {
                     *v = (*v as isize + by * STEP).clamp(0, 100) as u8;
@@ -267,7 +296,7 @@ pub struct Layout {
     /// How many pixels one of the overlay's own units is.
     pub s: f32,
     pub panel: R,
-    pub tabs: [(Page, R); 3],
+    pub tabs: [(Page, R); 4],
     /// Each line of the page: the whole line, and the part that is its
     /// slider, choice or switch.
     pub rows: Vec<(Item, R, R)>,
@@ -386,8 +415,9 @@ pub enum Key {
     Right,
     /// Enter or the space bar.
     Take,
-    /// Tab.
+    /// Tab, or Page Down; Page Up.
     Turn,
+    TurnBack,
     /// Escape.
     Back,
 }
@@ -427,11 +457,11 @@ impl Options {
                     ..Done::default()
                 }
             }
-            Key::Turn => self.turn_to(match self.page {
-                Page::Audio => Page::Video,
-                Page::Video => Page::Game,
-                Page::Game => Page::Audio,
-            }),
+            Key::Turn | Key::TurnBack => {
+                let by = if key == Key::Turn { 1 } else { PAGES.len() - 1 };
+                let at = PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0);
+                self.turn_to(PAGES[(at + by) % PAGES.len()].0);
+            }
             Key::Up => self.row = (self.row + items.len() - 1) % items.len(),
             Key::Down => self.row = (self.row + 1) % items.len(),
             Key::Left => return self.step(items[self.row], s, -1),
@@ -594,8 +624,16 @@ pub(crate) fn round_box(buf: &mut [u32], w: usize, r: R, radius: f32, c: u32) {
 }
 
 impl Options {
-    /// The overlay drawn over a window's picture.
-    pub fn draw(&self, buf: &mut [u32], win: (usize, usize), s: &Settings, font: &Font) {
+    /// The overlay drawn over a window's picture. `by_pad`: whoever looks at it has a controller
+    /// in hand.
+    pub fn draw(
+        &self,
+        buf: &mut [u32],
+        win: (usize, usize),
+        s: &Settings,
+        font: &Font,
+        by_pad: bool,
+    ) {
         let w = win.0;
         if w == 0 || buf.len() < w {
             return;
@@ -746,7 +784,10 @@ impl Options {
             );
             centred(buf, r.mid(), 14.0 * u, colour::TEXT, BUTTONS[n].1);
         }
-        let help = "Esc back  \u{00B7}  Tab page  \u{00B7}  Arrow keys choose and change";
+        let help = match by_pad {
+            true => "B back  \u{00B7}  LB RB page  \u{00B7}  D-pad choose and change",
+            false => "Esc back  \u{00B7}  Tab page  \u{00B7}  Arrow keys choose and change",
+        };
         let y = l.panel.y + l.panel.h - pad + 4.0 * u;
         words(buf, (l.panel.x + pad, y), 12.0 * u, colour::DIM, help);
         let right = l.panel.x + l.panel.w - pad - font.width(VERSION, 12.0 * u);
@@ -872,7 +913,8 @@ mod tests {
                     Item::Intro,
                     Item::Smooth,
                     Item::ClearFont,
-                    Item::QuickExit
+                    Item::QuickExit,
+                    Item::Discord
                 ][..],
             )
         );
@@ -897,7 +939,24 @@ mod tests {
         assert!(!s.clear_font && !s.quick_exit && d.changed);
         o.key(Key::Down, &mut s);
         let d = o.key(Key::Take, &mut s);
-        assert!(s.quick_exit && d.changed);
+        assert!(s.quick_exit && s.discord && d.changed);
+        o.key(Key::Down, &mut s);
+        let d = o.key(Key::Take, &mut s);
+        assert!(!s.discord && d.changed);
+        // The controller's, and round to the first and back.
+        o.key(Key::Turn, &mut s);
+        assert_eq!(o.page.items(), [Item::PadSpeed, Item::PadHelp]);
+        o.key(Key::Right, &mut s);
+        o.key(Key::Down, &mut s);
+        o.key(Key::Take, &mut s);
+        assert_eq!((s.pad_speed, s.pad_help), (55, false));
+        o.key(Key::Turn, &mut s);
+        assert_eq!(o.page, Page::Audio);
+        o.key(Key::TurnBack, &mut s);
+        assert_eq!(o.page, Page::Controller);
+        o.key(Key::TurnBack, &mut s);
+        assert_eq!(o.page, Page::Game);
+        o.key(Key::Turn, &mut s);
         // A slider stops at its ends.
         o.key(Key::Turn, &mut s);
         s.music = 3;
@@ -969,7 +1028,7 @@ mod tests {
         let mut buf = vec![0xFFFFFFu32; WIN.0 * WIN.1];
         let mut o = Options::default();
         o.toggle();
-        o.draw(&mut buf, WIN, &Settings::default(), &font);
+        o.draw(&mut buf, WIN, &Settings::default(), &font, false);
         // Outside the panel: a quarter of white and the tint.
         assert_eq!(buf[0], 0x3F3F3F + 0x06080C);
         // Well inside the panel, clear of everything: the panel's colour.
@@ -997,7 +1056,7 @@ mod tests {
         ] {
             o.page = page;
             let mut buf = vec![0u32; WIN.0 * WIN.1];
-            o.draw(&mut buf, WIN, &Settings::default(), &font);
+            o.draw(&mut buf, WIN, &Settings::default(), &font, false);
             let (_, line, control) = Layout::new(WIN, page).rows[row];
             let middle = (control.x + control.w - 22.0) as usize;
             assert_eq!(buf[line.mid().1 as usize * WIN.0 + middle], colour);
@@ -1007,7 +1066,7 @@ mod tests {
         for (page, _) in PAGES {
             o.page = page;
             let mut buf = vec![0u32; WIN.0 * WIN.1];
-            o.draw(&mut buf, WIN, &Settings::default(), &font);
+            o.draw(&mut buf, WIN, &Settings::default(), &font, false);
             let l = Layout::new(WIN, page);
             let (right, foot) = (l.panel.x + l.panel.w, l.panel.y + l.panel.h);
             let inked = |x: f32| {

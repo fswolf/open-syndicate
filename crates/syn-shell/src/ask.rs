@@ -85,7 +85,7 @@ impl Ask {
             Key::Take => return Some(self.at),
             Key::Left => self.at = Answer::Yes,
             Key::Right => self.at = Answer::No,
-            Key::Turn | Key::Up | Key::Down => {
+            Key::Turn | Key::TurnBack | Key::Up | Key::Down => {
                 self.at = match self.at {
                     Answer::Yes => Answer::No,
                     Answer::No => Answer::Yes,

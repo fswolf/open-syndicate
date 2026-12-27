@@ -16,8 +16,9 @@ the original's files are included. Paths below are from the repository's root.
 * `crates/syn-menu` — the screens between missions (MAIN.EXE 0x37600): their page, sprites and words, the player of their animations, the loop with its ways in and out, the game carried between them, the main menu, the world map, the briefing, the team's screen, research, configure company, load and save, and the debriefing: the same byte for byte as the original's pages.
 * `crates/syn-mission` — a mission as MAIN.EXE's main loop runs it: begun from the team that was accepted, its passes, its keys, its 640 × 400 screen, its ways out. The game and the viewer both run missions through it.
 * `crates/syn-net` — a game for several over TCP/IP: the messages (`wire`, `message`), what the host's machine does without a socket or a clock in it (`hub`), the sockets round that (`serve`), asking the router to open the port (`door`), a player's end (`client`). The rules of a match are the engine's (`network`), and so are those of a campaign's mission played with one team (`together`); its loop `syn-mission`'s (`Others`), the lobby `syn-shell`'s (`lobby`), and how they come together `syn-game`'s (`game/network.rs`, `game/party.rs`; the campaign's `game/together.rs`, which keeps it with the others as `syn-menu`'s `parcel` packs it, and does to it what they have done, by `syn-menu`'s `deal`). **Whatever changes what the engine makes of an order, or what is sent, puts `syn_net::PROTOCOL` up.**
-* `crates/syn-shell` — what the programs with a window share and the original has none of: sound out, scaling, settings, the options overlay, the lobby's, a question with a yes and a no (`ask`), and the screen the program begins with (`start`).
+* `crates/syn-shell` — what the programs with a window share and the original has none of: sound out, scaling, settings, the options overlay, the lobby's, a question with a yes and a no (`ask`), the screen the program begins with (`start`), and what Discord is told (`discord`: over its own local socket, on a thread of its own; `syn-game`'s `game/doing.rs` has the words). The application's ID at Discord is `APPLICATION` in `discord.rs`; with none there is no switch for it in the options and nothing is told. `OPEN_SYNDICATE_DISCORD=<id>` uses another.
 * `crates/syn-game` — the game itself, `open-syndicate`: `cargo run --release -p syn-game`. Title, main menu, the world map (days go by, territories can be picked, the tax set), the briefing (INFO and ENHANCE bought, the little map), the team (agents picked, mods and equipment bought and sold), **and from the team into the mission**; its end is brought home (the roster, the money, the territory, the pictures for won and lost), then the debriefing (what the team shot, hit and killed; captured weapons handed to research) and the map again. In RESEARCH things are picked, begun and funded, and the work goes on by the hour, in missions too. Games are saved and loaded (LOAD AND SAVE GAME: click a line, type a name, SAVE), in files the original reads and writes too: they are in `~/.local/share/open-syndicate/saves`, and one of the original's (`SYND/SAVE/00.GAM` …) can be put there as it is. Saving costs a tenth of the money above 30,000, as it does there. CONFIGURE COMPANY has the player's colour and sign and the two names (OK settles a change, ACCEPT makes all of it yours, MENU forgets it). F12 for the options, F11 for the whole screen; Escape is the game's own way back.
+* `crates/libudev-sys` — stands in for the crate of that name (`[patch.crates-io]`), by which `gilrs` finds the controllers on Linux: libudev is opened when it is first wanted instead of being linked, so that neither building nor starting the game needs it.
 * `crates/syn-tools` — `syndump`, whose commands `main.rs` lists (no argument prints the list): the files as pictures (`export`), a mission run beside the original's (`mission`), single routines asked a question (`probe`), what lies about the missions (`campaign`), the screens between them (`menu`), the film (`intro`).
 * `crates/syn-viewer` — windowed browser for maps, animations and tiles (winit + softbuffer, Wayland/X11).
 * `docs/FORMATS.md` — what is verified, what is a lead, and the DOS-match checklist.
@@ -82,6 +83,7 @@ on so that its loudness can be heard. Mouse, or Tab / arrows / Enter.
 * **Game** (`open-syndicate` only): *Language*; *Intro film*;
   *Smooth movement* and *Clearer font* — see below; *F10 quick exit* — off, `Game::key` lets no F10 through to the
   mission or the screens.
+* **Controller** (`open-syndicate` only): the pointer's speed, and *Aim help* — see below.
 * Which of the two games is played is no option, and nor are the others to play with: they are chosen on a screen before
   either begins (`syn_shell::start`, `syn-game`'s `game/front.rs`), as the original's SYND.EXE has it (RE-NOTES, "The
   choice of a game"). `campaign` in the settings' file is the one played last, lit first the next time.
@@ -91,6 +93,21 @@ on so that its loudness can be heard. Mouse, or Tab / arrows / Enter.
   `OPEN_SYNDICATE_SETTINGS` names another file) — plain `name = value` lines.
 * The overlay's letters are [Inter](https://github.com/rsms/inter) (SIL Open Font License,
   `crates/syn-shell/assets/`), drawn by [fontdue](https://crates.io/crates/fontdue).
+
+### Controllers
+`syn-shell`'s `pad` hears them (`gilrs`, with SDL's list of them) and makes all there are one; it leaves alone those
+Steam says it reads itself (`SDL_GAMECONTROLLER_IGNORE_DEVICES` and its like). `syn-game`'s `hand` says what a button
+is by what is on (`Place`), as keys of the keyboard and buttons of the mouse; `pads` does it, by the same ways as if it
+had come from those, and draws the pointer itself while a controller is in hand, since Wayland lets nobody put the
+cursor anywhere. What the mouse would have to go to the panel for (`syn-mission`'s `Buttons`: weapons, all or one, the
+agent shown) is a click on the panel's own button (`Mission::click_panel`), so nothing is ordered that the original has
+no order for, and it goes over the network like any other: once, however long it takes to come back
+(`syn-mission/tests/buttons.rs`). On the screens the D-pad goes round `Menu::spots`, which each
+screen knows for itself (`syn-menu/tests/spots.rs` clicks every one of them).
+
+*Aim help*: the pointer has 45 hundredths of its speed on anybody or anything not of the team (`World::targets`, the boxes
+the original's own test goes by), and goes along with whom it was left on by the stick, as far as they have walked
+since; not at the edge, and not when the view has moved.
 
 ### Persuadertron range
 `syn-engine`'s `reach`: for whoever of the player's has one in hand, the square its effect asks people in

@@ -1,0 +1,11 @@
+[package]
+name = "libudev-sys"
+# (The version of the crate it stands in for: see [patch.crates-io] in the workspace's own.)
+version = "0.1.4"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Linux's list of devices, looked for only when the program runs: nothing of it is needed to build, and without it there are no controllers and all else works"
+
+[dependencies]
+libc = "0.2"

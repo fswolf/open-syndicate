@@ -3,10 +3,12 @@
 //! outermost loop has them (0x101EC), with their sounds. With others it goes
 //! another round (`network`).
 
+mod doing;
 mod front;
 mod held;
 mod leaving;
 mod network;
+mod pad;
 mod party;
 mod slide;
 mod together;
@@ -186,6 +188,11 @@ pub struct Game {
     mouse: (u16, u16),
     moved: bool,
     slide: slide::Slide,
+    doing: doing::Doing,
+    /// A controller is what is played with (what is said of keys goes by it), and what is under
+    /// way for it.
+    pub by_pad: bool,
+    helped: pad::Helped,
 }
 
 impl Game {
@@ -254,6 +261,9 @@ impl Game {
             mouse: (0, 0),
             moved: false,
             slide: slide::Slide::default(),
+            doing: doing::Doing::default(),
+            by_pad: false,
+            helped: pad::Helped::default(),
         };
         game.menu.others = true;
         game.begin();
@@ -552,6 +562,7 @@ impl Game {
                 hand_over(&self.down, &mut m);
                 (m.ui.left_held, m.ui.right_held) = self.held;
                 self.mission = Some(m);
+                self.helped = pad::Helped::default();
                 self.paint();
             }
             Err(e) => self.notice = Some(format!("Mission {number} does not start: {e}.")),
@@ -560,6 +571,7 @@ impl Game {
     }
 
     fn mission_turn(&mut self, clock: Clock) -> bool {
+        self.wishes();
         let Some(m) = self.mission.as_mut() else {
             return false;
         };

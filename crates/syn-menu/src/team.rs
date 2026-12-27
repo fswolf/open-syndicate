@@ -30,7 +30,7 @@ use crate::campaign::Campaign;
 use crate::deal::{free, take, Deal, Thing};
 use crate::gear::{Gear, AGENT_NAMES, BODIES, MODS, MOD_NAMES, PLACES};
 use crate::input::Input;
-use crate::lists::{closer_mod, closer_weapon, list, list_line, LOWER, RIGHT};
+use crate::lists::{closer_mod, closer_weapon, line_spots, list, list_line, LOWER, RIGHT};
 use crate::page::{dashes, fill, inside, key_down, line, under};
 use crate::pen::{Pen, CANCEL_WORD, LETTERS, LISTED, TOLD};
 use crate::{Error, Screen};
@@ -555,10 +555,7 @@ impl Team {
             .picked
             .then(|| agent.weapons.get(self.slot as usize).copied())
             .flatten();
-        let short = own.and_then(|(k, shots)| {
-            let full = gear.weapons.get((k as usize).wrapping_sub(1))?.shots;
-            (shots < full).then_some((k, shots, full))
-        });
+        let short = own.and_then(|w| short(gear, w));
         if let Some((_, shots, full)) = short {
             pen.words(RELOAD_LABEL[pen.lang], (0x1F8, 0x100), 0xF, TOLD);
             let cost = ((full as i32 - shots as i32) as u32).wrapping_mul(w.shot_price);
@@ -566,9 +563,50 @@ impl Team {
         }
         pen.live_button(if self.picked { SELL } else { PURCHASE }, LOWER);
         // RELOAD is offered for things research is done on.
-        if short.is_some_and(|(k, _, _)| research.weapons[k as usize - 1] == DONE) {
+        if short.is_some_and(|(k, ..)| research.weapons[k as usize - 1] == DONE) {
             pen.live_button(RELOAD, MIDDLE);
         }
+    }
+
+    /// `Menu::spots`.
+    pub(crate) fn spots(&self, game: &Campaign) -> Vec<[u16; 4]> {
+        let research = &game.calendar.research;
+        let roster = &game.rosters[game.calendar.local as usize];
+        let agent = &roster[game.slots[self.place as usize] as usize];
+        let mut ids: Vec<u8> = (0..4).filter(|&i| self.own(i)).collect();
+        ids.extend([TEAM_TAB, TEAM_TAB + 1, TEAM_TAB + 2, MENU, RESEARCH]);
+        if game.team_count > 0 {
+            ids.push(ACCEPT);
+        }
+        let carried = agent.weapons.iter().enumerate().filter(|w| w.1 .0 != 0);
+        ids.extend(carried.map(|(k, _)| CARRIED + k as u8));
+        let mut all: Vec<[u16; 4]> = ids.into_iter().map(place).collect();
+        all.push(STRIP);
+        // The list on the right, or what is under a closer look.
+        match (self.tab, self.item) {
+            _ if !self.own(self.place) => {}
+            (0, 0) => {
+                let there = (0..18u8)
+                    .filter(|r| roster[*r as usize].health > -1 && !game.slots.contains(r));
+                let row = |r: u8| {
+                    let y = 0x7C + 12 * r as u16;
+                    [0x1F4, y, 0x272, y + 12]
+                };
+                all.extend(there.map(row));
+            }
+            (1, 0) => all.extend(line_spots(&research.mods, &RIGHT, 0)),
+            (_, 0) => all.extend(line_spots(&research.weapons, &RIGHT, 0)),
+            _ => {
+                all.extend([UPPER, LOWER]);
+                let thing = agent.weapons.get(self.slot as usize);
+                let short = thing.and_then(|&w| short(Gear::of(research.edition), w));
+                let done = |k: u8| research.weapons[k as usize - 1] == DONE;
+                if self.picked && short.is_some_and(|s| done(s.0)) {
+                    all.push(MIDDLE);
+                }
+            }
+        }
+        all
     }
 
     /// 0x2201C: a click in the right-hand list's box.
@@ -653,6 +691,12 @@ impl Team {
         }
         Ok(())
     }
+}
+
+/// A thing that has not all its shots: its type, those it has and those it can have.
+fn short(gear: &Gear, (kind, shots): (u8, i16)) -> Option<(u8, i16, i16)> {
+    let full = gear.weapons.get((kind as usize).wrapping_sub(1))?.shots;
+    (shots < full).then_some((kind, shots, full))
 }
 
 /// The three rules across a closer look (colour 0xEA).

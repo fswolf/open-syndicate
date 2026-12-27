@@ -73,6 +73,17 @@ pub(crate) fn list_line(progress: &[u16], at: (u16, u16), of: &Place) -> Option<
     Some((row, listed(progress, row, of)))
 }
 
+/// Where a list's lines are, but for the one of `not` (a thing's number and 1).
+pub(crate) fn line_spots(progress: &[u16], of: &Place, not: u8) -> Vec<[u16; 4]> {
+    let [x0, _, x1, _] = of.area;
+    let shown = progress.iter().filter(|&&p| of.shows(p)).count() as i32;
+    (0..shown)
+        .filter(|&row| listed(progress, row, of) != not)
+        .map(|row| (of.first.1 + 12 * row) as u16)
+        .map(|y| [x0, y, x1, y + 12])
+        .collect()
+}
+
 /// 0x22EB0, or for things to carry 0x22FE0: those research is done on, a
 /// line each, and the line under the mouse lit.
 pub(crate) fn list(pen: &mut Pen, carried: bool, research: &Research) -> Result<(), Error> {

@@ -297,7 +297,7 @@ impl Debrief {
         }
         let heading = (0x12, 0x64);
         pen.underlined(STATISTICS[lang], heading, 0x10, LETTERS, 0xFC);
-        let replay = game.cheat && outcome != bit::DONE;
+        let replay = replays(game);
         if replay {
             let [x0, y0, x1, y1] = REPLAY.map(|v| v as i16);
             outline(pen.page, (x0, y0), (x1 - 2, y1 - 2), 0xEA);
@@ -333,6 +333,20 @@ impl Debrief {
         }
         Some(to)
     }
+
+    /// `Menu::spots`.
+    pub(crate) fn spots(game: &Campaign) -> Vec<[u16; 4]> {
+        let mut all = vec![ACCEPT, MENU];
+        if replays(game) {
+            all.push(REPLAY);
+        }
+        all
+    }
+}
+
+/// The button the cheat puts there is there.
+fn replays(game: &Campaign) -> bool {
+    game.cheat && game.outcome != bit::DONE
 }
 
 #[cfg(test)]

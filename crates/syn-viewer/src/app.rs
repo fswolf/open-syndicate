@@ -117,7 +117,7 @@ impl App {
         }
         if self.options.open {
             self.options
-                .draw(&mut buf, (ww, wh), &v.settings, &self.font);
+                .draw(&mut buf, (ww, wh), &v.settings, &self.font, false);
         }
         buf.present().ok();
         if let Some(w) = &self.window {

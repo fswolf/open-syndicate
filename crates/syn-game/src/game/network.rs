@@ -381,6 +381,9 @@ impl Game {
         // (On the other screens it would lie over something, and says nothing new.)
         let words = match (self.round(), self.menu.screen()) {
             (Round::Match, Screen::Team) => "Equip your team, then ACCEPT.",
+            (Round::Host, Screen::MainMenu) if self.by_pad => {
+                "Co-op: load or begin a campaign, then pick a mission.  B: the lobby"
+            }
             (Round::Host, Screen::MainMenu) => {
                 "Co-op: load or begin a campaign, then pick a mission.  Esc: the lobby"
             }
@@ -403,6 +406,7 @@ impl Game {
         let Some(n) = &mut self.network else {
             return false;
         };
+        n.panel.by_pad = self.by_pad;
         let was = (n.line.clone(), n.panel.said.clone());
         if let Some(why) = n.party.as_mut().and_then(Party::poll) {
             (n.party, n.panel.said) = (None, why);
@@ -521,6 +525,7 @@ impl Game {
         n.panel.open = false;
         (self.start, self.loading) = (None, false);
         self.mission = Some(m);
+        self.helped = pad::Helped::default();
         self.paint();
     }
 

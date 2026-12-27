@@ -248,13 +248,17 @@ impl Start {
             (Key::Right, Row::Games) => s.campaign = Campaign::Revolt,
             (Key::Left, Row::Languages) => s.language = s.language.step(-1),
             (Key::Right, Row::Languages) => s.language = s.language.step(1),
-            (Key::Up, Row::Games | Row::Others) | (Key::Turn, Row::Languages) => {
+            (Key::Up, Row::Games | Row::Others)
+            | (Key::Turn, Row::Languages)
+            | (Key::TurnBack, Row::Others) => {
                 self.row = Row::Games;
             }
-            (Key::Down | Key::Turn, Row::Games) | (Key::Up, Row::Languages) => {
+            (Key::Down | Key::Turn, Row::Games) | (Key::Up | Key::TurnBack, Row::Languages) => {
                 self.row = Row::Others;
             }
-            (Key::Down, _) | (Key::Turn, Row::Others) => self.row = Row::Languages,
+            (Key::Down, _) | (Key::Turn, Row::Others) | (Key::TurnBack, Row::Games) => {
+                self.row = Row::Languages
+            }
         }
         true
     }

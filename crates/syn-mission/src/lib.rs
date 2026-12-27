@@ -22,8 +22,10 @@
 //!
 //! In a network game a pass is a turn, with everybody's orders (`Others`).
 
+mod buttons;
 mod files;
 mod run;
 
+pub use buttons::{Buttons, Wish};
 pub use files::Files;
-pub use run::{Mission, Others, Out, Quiet, Sound, Step, GAME};
+pub use run::{Mission, On, Others, Out, Quiet, Sound, Step, GAME};

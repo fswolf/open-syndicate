@@ -495,6 +495,26 @@ fn a_random_walk_through_it_all() {
             let key = [options::Key::Left, options::Key::Take, options::Key::Back][any(3)];
             did = format!("ask {key:?}");
             g.ask_key(key);
+        } else if g.in_mission() && any(2) == 0 {
+            // (With a controller.)
+            use syn_mission::Wish::*;
+            let what = [Arm(1), Arm(-1), Holster, Holster, Group, Look][any(6)];
+            did = format!("{what:?}");
+            g.moved((any(640) as u16, any(400) as u16));
+            g.goes_after(any(2) == 0, 0.02);
+            g.eased();
+            g.wish(what);
+            *seen.entry(did.clone()).or_insert(0) += 1;
+        } else if !g.in_mission() && any(4) == 0 {
+            use crate::hand::Way::*;
+            let way = [Up, Down, Left, Right][any(4)];
+            let to = g.next_spot(way);
+            did = format!("{way:?} to {to:?} at {:?}", g.menu.screen());
+            if let Some((x, y)) = to {
+                g.moved((x / 2, y / 2));
+                g.button(Button::Left, true, (x / 2, y / 2));
+                g.button(Button::Left, false, (x / 2, y / 2));
+            }
         } else if g.networked() && !g.in_mission() && any(3) > 0 {
             // (The team's screen and research have most of what is there to do with the mouse.)
             // (Its tabs, lists, PURCHASE, RESEARCH, the places, what is carried; of the map two

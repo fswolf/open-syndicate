@@ -260,6 +260,16 @@ impl Configure {
         Some(Screen::MainMenu)
     }
 
+    /// `Menu::spots`.
+    pub(crate) fn spots(&self) -> Vec<[u16; 4]> {
+        let of_mode: Vec<[u16; 4]> = match self.mode {
+            Mode::Menu => LINES.iter().map(|l| l.0).collect(),
+            Mode::Logo => [&ARROWS[..], &[OK, CANCEL]].concat(),
+            Mode::Person | Mode::Company => vec![OK, CANCEL],
+        };
+        [of_mode, vec![ACCEPT, MENU]].concat()
+    }
+
     /// The left side: what is settled, a box where there is no name.
     fn told(&self, pen: &mut Pen) {
         let (colour, n) = self.settled;

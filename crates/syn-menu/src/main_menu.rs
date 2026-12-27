@@ -132,6 +132,14 @@ pub fn click(y: u16, there: Lines) -> Option<Screen> {
     leads((y as usize - 0x5A) / 0x22, there)
 }
 
+/// Where its lines are, those that lead anywhere (`Menu::spots`).
+pub(crate) fn spots(there: Lines) -> Vec<[u16; 4]> {
+    let rows = (1..=6u16).map(|row| 0x5A + 0x22 * row);
+    rows.filter(|&y| click(y + 0x11, there).is_some())
+        .map(|y| [0xD0, y, 0x1B0, y + 0x22])
+        .collect()
+}
+
 /// A function key, by its scan code (0x37A42): F1 to F5 are the rows.
 pub fn key(scan: u8, there: Lines) -> Option<Screen> {
     (0x3B..if there.revolt { 0x41 } else { 0x40 })

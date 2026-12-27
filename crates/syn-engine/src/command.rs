@@ -569,6 +569,13 @@ impl Ui {
     }
 }
 
+/// A weapon carried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arm {
+    pub in_hand: bool,
+    pub spent: bool,
+}
+
 impl World {
     /// The local player's order carried out, and the hand set up again where
     /// that is part of it: the panel is then to be begun anew
@@ -588,6 +595,25 @@ impl World {
         let s = self.index_of(self.selected_ptr())?;
         let j = *self.carried(s).ok()?.get(n)?;
         Some(self.things[j].state)
+    }
+
+    /// Which of the team's four is selected.
+    pub fn selected(&self) -> u16 {
+        self.mine().selected as u16
+    }
+
+    /// What the selected agent carries, in the order of the weapon boxes.
+    pub fn arms_of_selected(&self) -> Vec<Arm> {
+        let agent = self.index_of(self.selected_ptr());
+        let Some((s, p)) = agent.and_then(|s| Some((s, self.things[s].ped()?))) else {
+            return Vec::new();
+        };
+        let arm = |j: usize| Arm {
+            in_hand: self.things[j].ptr == p.in_hand,
+            spent: matches!(self.things[j].body, Body::Weapon(w) if w.ammo < 0),
+        };
+        let carried = self.carried(s).unwrap_or_default();
+        carried.into_iter().map(arm).collect()
     }
 
     /// The selected agent (player record +0xB5 and +0xB6) as a pointer.

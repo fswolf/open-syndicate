@@ -132,7 +132,7 @@ impl Map {
         // The original paints without looking where: here every picture
         // is seen to stay on the page first.
         for t in 0..50 {
-            let last = map.spots(t).last();
+            let last = map.spots_of(t).last();
             if last.is_some_and(|at| at >= WIDTH * HEIGHT) {
                 return Err(Error::OffTheRails(
                     "a territory's picture runs off the page",
@@ -152,7 +152,7 @@ impl Map {
     }
 
     /// Where on a page territory t's pixels are (0x28CB0's walk).
-    fn spots(&self, t: usize) -> impl Iterator<Item = usize> + '_ {
+    fn spots_of(&self, t: usize) -> impl Iterator<Item = usize> + '_ {
         let (x, y) = PLACES[t].at;
         let at = (y as usize * WIDTH) / 2 + x as usize / 2;
         let mask = &self.masks[t * MASK.0 * MASK.1..][..MASK.0 * MASK.1];
@@ -162,7 +162,7 @@ impl Map {
 
     /// 0x28CB0: a territory in a colour.
     fn paint(&self, t: usize, colour: u8, page: &mut Plane) {
-        for at in self.spots(t) {
+        for at in self.spots_of(t) {
             page.set(at, colour);
         }
     }
@@ -183,6 +183,33 @@ impl Map {
             }
         }
         50
+    }
+
+    /// `Menu::spots`: of a territory the pixel nearest its middle that is its own.
+    pub(crate) fn spots(&self, game: &Campaign) -> Vec<[u16; 4]> {
+        let land = (0..50u8).filter_map(|t| {
+            let at: Vec<(i32, i32)> = self
+                .spots_of(t as usize)
+                .map(|i| ((i % WIDTH) as i32, (i / WIDTH) as i32))
+                .collect();
+            let n = at.len().max(1) as i32;
+            let sum = at.iter().fold((0, 0), |s, p| (s.0 + p.0, s.1 + p.1));
+            let off = |p: &(i32, i32)| (p.0 - sum.0 / n).pow(2) + (p.1 - sum.1 / n).pow(2);
+            let own = |p: &&(i32, i32)| self.under((2 * p.0 as u16 + 1, 2 * p.1 as u16 + 1)) == t;
+            let (x, y) = at.iter().filter(own).min_by_key(|p| off(p)).copied()?;
+            let (x, y) = (2 * x as u16, 2 * y as u16);
+            Some([x, y, x + 2, y + 2])
+        });
+        let mut all: Vec<[u16; 4]> = land.collect();
+        all.push(MENU);
+        if game.can_go(game.picked) {
+            all.push(BRIEF);
+        }
+        let t = game.calendar.territories[game.picked as usize];
+        if t.owner == game.calendar.local && t.mood != 0xFF {
+            all.extend([LESS, MORE]);
+        }
+        all
     }
 
     /// A pass of the loop at 0x27E48, the calendar's turn (`day`: a day

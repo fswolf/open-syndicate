@@ -443,13 +443,7 @@ impl Brief {
         if enhance_cost != 0 {
             pen.sum(enhance_cost, 0xC4);
         }
-        let next_page = |b: &Brief| {
-            b.pages
-                .get(b.page as usize + 1)
-                .copied()
-                .flatten()
-                .is_some()
-        };
+        let next_page = Brief::goes_on;
         if self.page != 0 {
             let n = if inside(mouse, BEFORE) { 0x50 } else { 0x52 };
             pen.sprite(n, (BEFORE[0] as i32, BEFORE[1] as i32));
@@ -538,6 +532,26 @@ impl Brief {
         self.little_map(pen.page)?;
         pen.pointer();
         Ok(left)
+    }
+
+    /// The words go on on another page.
+    fn goes_on(&self) -> bool {
+        let next = self.pages.get(self.page as usize + 1);
+        next.is_some_and(Option::is_some)
+    }
+
+    /// `Menu::spots`.
+    pub(crate) fn spots(&self) -> Vec<[u16; 4]> {
+        let mut all = vec![ACCEPT, MENU, MAP_CLICK];
+        let costs = |of: &[u32], n: u8| of.get(n as usize).is_some_and(|&c| c != 0);
+        let there = [
+            (costs(&self.info_costs, self.info), INFO_CLICK),
+            (costs(&self.enhance_costs, self.enhance), ENHANCE_CLICK),
+            (self.page != 0, BEFORE),
+            (self.goes_on(), NEXT),
+        ];
+        all.extend(there.iter().filter(|t| t.0).map(|t| t.1));
+        all
     }
 
     /// 0x11A70: the little map: 128 / z tiles each way at z pixels a tile
