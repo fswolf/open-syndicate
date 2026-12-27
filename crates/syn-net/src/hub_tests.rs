@@ -394,7 +394,8 @@ fn together(others: u64) -> Hub {
 }
 
 fn chosen(h: &mut Hub, peer: Peer, mission: u16, campaign: Vec<u8>) {
-    h.heard(peer, &Up::Campaign { mission, campaign }.bytes(), ms(1));
+    h.heard(peer, &Up::Campaign(campaign).bytes(), ms(1));
+    h.heard(peer, &Up::Mission(mission).bytes(), ms(1));
 }
 
 fn begins(downs: &[Down]) -> Vec<&Begin> {
@@ -438,7 +439,7 @@ fn a_campaign_is_its_owners_and_begins_with_it() {
 fn a_mission_taken_back_is_not_begun() {
     let mut h = together(1);
     chosen(&mut h, HOST, 7, vec![4]);
-    chosen(&mut h, HOST, 0, vec![]);
+    h.heard(HOST, &Up::Mission(0).bytes(), ms(1));
     h.heard(HOST, &Up::Begin.bytes(), ms(1));
     let downs = sent_to(&mut h, 2);
     assert!(begins(&downs).is_empty());
@@ -446,6 +447,104 @@ fn a_mission_taken_back_is_not_begun() {
         panic!()
     };
     assert_eq!((l.mission, l.on), (0, false));
+}
+
+/// What of the campaign somebody was sent, and the number with the last of it.
+fn campaign_of(downs: &[Down], mut has: Vec<u8>) -> (Vec<u8>, u32) {
+    let mut last = 0;
+    for d in downs {
+        match d {
+            Down::Campaign { campaign, dealt } => (has, last) = (campaign.clone(), *dealt),
+            Down::Change { patch, dealt } => {
+                crate::patch::mend(&mut has, patch).unwrap();
+                last = *dealt;
+            }
+            _ => {}
+        }
+    }
+    (has, last)
+}
+
+#[test]
+fn everybody_has_the_campaign_as_its_owner_has_it() {
+    let mut h = together(2);
+    let first = vec![7; 100];
+    chosen(&mut h, HOST, 3, first.clone());
+    let (out, _) = h.take();
+    let of = |out: &[(Peer, Down)], peer| -> Vec<Down> {
+        let his = out.iter().filter(|o| o.0 == peer);
+        his.map(|o| o.1.clone()).collect()
+    };
+    assert_eq!(campaign_of(&of(&out, 2), vec![]), (first.clone(), 0));
+    // Something one of them does goes to its owner, and to nobody else.
+    let deals = Up::Deals {
+        number: 1,
+        deals: vec![5; 8],
+    };
+    h.heard(3, &deals.bytes(), ms(2));
+    let (out, _) = h.take();
+    let done = Down::Deals {
+        name: "Guest 2".into(),
+        number: 1,
+        deals: vec![5; 8],
+    };
+    assert_eq!(out, [(HOST, done)]);
+    // The owner's are changes, not doings.
+    h.heard(HOST, &deals.bytes(), ms(2));
+    assert!(h.take().0.is_empty());
+    let mut second = first.clone();
+    second[40] = 1;
+    let change = |from: Peer, dealt: Option<(String, u32)>| {
+        let patch = crate::patch::patch(&first, &second).unwrap();
+        (from, Up::Change { patch, dealt }.bytes())
+    };
+    // Nobody else changes it.
+    let (from, b) = change(2, None);
+    h.heard(from, &b, ms(3));
+    assert!(h.take().0.is_empty());
+    let (from, b) = change(HOST, Some(("Guest 2".into(), 1)));
+    h.heard(from, &b, ms(3));
+    let (out, _) = h.take();
+    assert_eq!(
+        campaign_of(&of(&out, 2), first.clone()),
+        (second.clone(), 0)
+    );
+    assert_eq!(
+        campaign_of(&of(&out, 3), first.clone()),
+        (second.clone(), 1)
+    );
+    assert!(of(&out, HOST).is_empty());
+    // Who comes later has it whole; and the mission is of what it is by then.
+    h.gone(2, ms(4));
+    come(&mut h, 5, "Late", 0);
+    let downs = sent_to(&mut h, 5);
+    assert_eq!(campaign_of(&downs, vec![]), (second.clone(), 0));
+    h.heard(HOST, &Up::Begin.bytes(), ms(5));
+    let downs = sent_to(&mut h, 5);
+    assert_eq!(begins(&downs)[0].campaign, second);
+}
+
+#[test]
+fn nothing_begins_until_all_are_back_in_the_lobby() {
+    let mut h = together(2);
+    chosen(&mut h, HOST, 3, vec![7; 10]);
+    h.heard(2, &Up::Ready(true).bytes(), ms(1));
+    h.heard(2, &Up::Busy(true).bytes(), ms(1));
+    let downs = sent_to(&mut h, HOST);
+    let Some(Down::Lobby(l)) = downs.last() else {
+        panic!()
+    };
+    let one = l.people.iter().find(|p| p.name == "Guest").unwrap();
+    assert!(one.busy && !one.ready);
+    h.heard(HOST, &Up::Begin.bytes(), ms(2));
+    h.tick(ms(3000));
+    assert!(begins(&sent_to(&mut h, HOST)).is_empty());
+    h.heard(2, &Up::Busy(false).bytes(), ms(3001));
+    // (It is not begun by itself either.)
+    h.tick(ms(3002));
+    assert!(begins(&sent_to(&mut h, HOST)).is_empty());
+    h.heard(HOST, &Up::Begin.bytes(), ms(3003));
+    assert_eq!(begins(&sent_to(&mut h, HOST)).len(), 1);
 }
 
 #[test]

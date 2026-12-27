@@ -44,7 +44,9 @@ pub(crate) fn until(games: &mut [&mut Game], what: &str, so: impl Fn(&[&mut Game
             g.turn();
             assert_eq!(g.notice, None);
         }
-        assert!(began.elapsed() < Duration::from_secs(40), "{what}");
+        let at = || games.iter().map(|g| (g.menu.screen(), g.in_mission()));
+        let late = began.elapsed() > Duration::from_secs(40);
+        assert!(!late, "{what}: {:?}", at().collect::<Vec<_>>());
         std::thread::sleep(Duration::from_millis(3));
     }
 }
@@ -66,11 +68,12 @@ pub(crate) fn world(g: &Game) -> &syn_engine::World {
 
 /// Nothing typed is written to the settings' folder: that is told by the
 /// environment, once for all tests.
-fn settle() {
+pub(crate) fn settle() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let to = std::env::temp_dir().join(format!("open-syndicate-{}", std::process::id()));
         std::env::set_var("OPEN_SYNDICATE_SETTINGS", to.join("settings.conf"));
+        std::env::set_var("OPEN_SYNDICATE_SAVES", to.join("saves"));
     });
 }
 
@@ -452,6 +455,7 @@ fn a_random_walk_through_it_all() {
     let mut now = [Clock::default(); 2];
     let mut seen = std::collections::BTreeMap::new();
     let mut last: Vec<String> = Vec::new();
+    let mut alike = 0;
     let began = Instant::now();
     while began.elapsed() < long {
         let who = any(2);
@@ -491,6 +495,39 @@ fn a_random_walk_through_it_all() {
             let key = [options::Key::Left, options::Key::Take, options::Key::Back][any(3)];
             did = format!("ask {key:?}");
             g.ask_key(key);
+        } else if g.networked() && !g.in_mission() && any(3) > 0 {
+            // (The team's screen and research have most of what is there to do with the mouse.)
+            // (Its tabs, lists, PURCHASE, RESEARCH, the places, what is carried.)
+            const THERE: [(u16, u16); 12] = [
+                (40, 151),
+                (40, 165),
+                (280, 60),
+                (280, 72),
+                (280, 165),
+                (280, 165),
+                (40, 124),
+                (40, 46),
+                (40, 84),
+                (56, 97),
+                (25, 97),
+                (207, 162),
+            ];
+            let at = match any(3) {
+                0 => (any(320) as u16, any(200) as u16),
+                _ => THERE[any(THERE.len())],
+            };
+            let b = [Button::Left, Button::Left, Button::Right][any(3)];
+            let down = any(4) > 0;
+            did = format!("{b:?} {down} {at:?} at {:?}", g.menu.screen());
+            g.moved(at);
+            g.button(b, down, at);
+            if b == Button::Left {
+                g.button(b, false, at);
+            }
+            if g.round() == Round::Hand {
+                let n = format!("another's {:?}", g.menu.screen());
+                *seen.entry(n).or_insert(0) += 1;
+            }
         } else {
             let keys: &[u8] = match g.in_mission() {
                 true if g.networked() => &[0x01, 0x39, 0x02, 0x03, 0, 0, 0, 0],
@@ -514,11 +551,54 @@ fn a_random_walk_through_it_all() {
                 now.hundredths = (now.hundredths + 6) % 6000;
                 now.ticks += 7;
                 g.turn_at(*now);
+                let party = g.network.as_ref().and_then(|n| n.party.as_ref());
+                if party.is_some_and(|p| p.client.pending().count() > 0) {
+                    *seen.entry("done, and on its way".into()).or_insert(0) += 1;
+                }
             }
         }
         std::thread::sleep(Duration::from_millis(1 + any(8) as u64));
-        for g in games.iter_mut() {
+        if last.len().is_multiple_of(25) {
+            // Left alone for a moment, both have the same campaign.
+            for g in games.iter_mut() {
+                g.button(Button::Right, false, (0, 0));
+            }
+            for _ in 0..100 {
+                for (g, now) in games.iter_mut().zip(&mut now) {
+                    now.ticks += 7;
+                    g.turn_at(*now);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            // (What the host's days have made of it last has to get there.)
+            let hosts = |g: &Game| g.shared().is_some_and(|s| s.hosted);
+            for _ in 0..3 {
+                std::thread::sleep(Duration::from_millis(20));
+                for (g, now) in games.iter_mut().zip(&now).filter(|g| !hosts(g.0)) {
+                    g.turn_at(*now);
+                }
+            }
+            let party = |n: usize| games[n].network.as_ref()?.party.as_ref();
+            if let (Some(a), Some(b)) = (party(0), party(1)) {
+                let known = !a.client.campaign.is_empty() && !b.client.campaign.is_empty();
+                if known && a.here() == 2 && b.here() == 2 {
+                    assert!(
+                        a.client.campaign == b.client.campaign,
+                        "{}",
+                        told(&games[0])
+                    );
+                    assert_eq!(a.client.pending().count() + b.client.pending().count(), 0);
+                    alike += 1;
+                }
+            }
+        }
+        for (g, now) in games.iter_mut().zip(&now) {
             assert!(g.notice.is_none(), "{}", told(g));
+            let left = |n: &Net| !n.panel.open && n.party.is_none();
+            if g.network.as_ref().is_some_and(|n| left(n)) {
+                // (That the others are gone is looked at once a turn, before the screens.)
+                g.turn_at(*now);
+            }
             assert!(!g.choosing() || g.mission.is_none(), "{}", told(g));
             assert_eq!(g.files.edition, g.menu.game.edition(), "{}", told(g));
             let with = |what: &str| format!("{what} {:?}", g.files.edition);
@@ -528,6 +608,7 @@ fn a_random_walk_through_it_all() {
                     Round::Host => "a campaign, hosted",
                     Round::Guest => "a campaign, joined",
                     Round::Alone => "a mission alone",
+                    Round::Hand => panic!("{}", told(g)),
                 };
                 *seen.entry(with(what)).or_insert(0) += 1;
             }
@@ -550,5 +631,5 @@ fn a_random_walk_through_it_all() {
             }
         }
     }
-    println!("{} presses: {seen:#?}", last.len());
+    println!("{} presses: {seen:#?}, the same {alike} times", last.len());
 }

@@ -2587,21 +2587,21 @@ dependencies = [
 
 [[package]]
 name = "syn-engine"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "syn-formats",
 ]
 
 [[package]]
 name = "syn-formats"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "syn-game"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2620,7 +2620,7 @@ dependencies = [
 
 [[package]]
 name = "syn-menu"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "syn-engine",
  "syn-formats",
@@ -2628,7 +2628,7 @@ dependencies = [
 
 [[package]]
 name = "syn-mission"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "syn-engine",
  "syn-formats",
@@ -2636,14 +2636,14 @@ dependencies = [
 
 [[package]]
 name = "syn-music"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "syn-formats",
 ]
 
 [[package]]
 name = "syn-net"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "igd-next",
  "socket2",
@@ -2652,7 +2652,7 @@ dependencies = [
 
 [[package]]
 name = "syn-shell"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "cpal",
  "fontdue",
@@ -2665,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "syn-tools"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "png",
@@ -2678,7 +2678,7 @@ dependencies = [
 
 [[package]]
 name = "syn-viewer"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "softbuffer",

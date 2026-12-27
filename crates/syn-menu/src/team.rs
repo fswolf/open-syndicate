@@ -16,6 +16,10 @@
 //!
 //! ACCEPT goes to the mission (if anyone is in the team), MENU to the
 //! main menu, RESEARCH to research.
+//!
+//! What is done to the campaign is in `deal`. The port's own: the screen can be another
+//! player's, on a copy of the campaign, who has the agents of some of the places in hand
+//! (`hands`) and does nothing with the rest.
 
 use syn_engine::language::Phrase;
 use syn_engine::newgame::Recruit;
@@ -23,6 +27,7 @@ use syn_engine::research::DONE;
 use syn_engine::{codes, phrase};
 
 use crate::campaign::Campaign;
+use crate::deal::{free, take, Deal, Thing};
 use crate::gear::{Gear, AGENT_NAMES, BODIES, MODS, MOD_NAMES, PLACES};
 use crate::input::Input;
 use crate::lists::{closer_mod, closer_weapon, list, list_line, LOWER, RIGHT};
@@ -102,18 +107,19 @@ pub struct Team {
     /// A carried thing is what is looked at, and which.
     picked: bool,
     slot: u8,
-    /// A carried thing is held by the mouse: its type and shots.
+    /// A carried thing is held by the mouse: its type and shots; and what it was taken from.
     held: Option<(u8, i16)>,
+    from: Option<(crate::deal::Who, Thing)>,
     /// PURCHASE buys for everyone in the team.
     for_all: bool,
     /// The team's place picked.
     place: u8,
     passes: u16,
-}
-
-/// The first of an agent's eight that is empty; 8 for none (0x234A0).
-fn free(r: &Recruit) -> u8 {
-    r.weapons.iter().position(|w| w.0 == 0).unwrap_or(8) as u8
+    /// The places whose agents are this player's to do something with; none: all of them, and
+    /// who is in the team is, too.
+    hands: Option<[bool; 4]>,
+    /// What has been done, until it is taken from here.
+    pub(crate) deals: Vec<Deal>,
 }
 
 /// A carried thing's sprite in the row of eight and when held.
@@ -141,11 +147,17 @@ fn shots_bar(pen: &mut Pen, at: (i32, i32), full: i16, shots: i16) {
 
 impl Team {
     /// 0x1FBC0's start. `signs` is MLOGOS.DAT.
-    pub fn new(signs: Vec<u8>, pen: &mut Pen, game: &mut Campaign) -> Team {
+    pub fn new(
+        signs: Vec<u8>,
+        pen: &mut Pen,
+        game: &mut Campaign,
+        hands: Option<[bool; 4]>,
+    ) -> Team {
         let roster = &game.rosters[game.calendar.local as usize];
         let placed = |i: usize| roster[game.slots[i] as usize].place != 0;
         game.team_count = (0..4).filter(|&i| placed(i)).count() as u8;
-        let place = (0..4).find(|&i| placed(i)).unwrap_or(0) as u8;
+        let own = |i: usize| placed(i) && hands.is_none_or(|h| h[i]);
+        let place = (0..4).find(|&i| own(i)).unwrap_or(0) as u8;
         pen.title(TITLE);
         Team {
             signs,
@@ -157,9 +169,61 @@ impl Team {
             // the count is not used before it is made anew.)
             slot: free(&roster[place as usize]),
             held: None,
+            from: None,
             for_all: false,
             place,
             passes: 0,
+            hands,
+            deals: Vec::new(),
+        }
+    }
+
+    /// Whether something is held by the mouse, and in no agent's hands.
+    pub(crate) fn holding(&self) -> bool {
+        self.held.is_some()
+    }
+
+    fn own(&self, place: u8) -> bool {
+        self.hands.is_none_or(|h| h[place as usize])
+    }
+
+    /// Whose the places are now. One that is this player's no more is left for one that is.
+    pub(crate) fn hand(&mut self, hands: Option<[bool; 4]>) {
+        self.hands = hands;
+        if !self.own(self.place) {
+            self.place = (0..4).find(|&i| self.own(i)).unwrap_or(self.place);
+            (self.item, self.picked) = (0, false);
+        }
+    }
+
+    /// The campaign has been changed from elsewhere, having been so: if the agent looked at is
+    /// not what it was, what is picked of its things is no longer that.
+    pub(crate) fn disturbed(&mut self, before: &Campaign, game: &Campaign) {
+        let agent = |c: &Campaign| {
+            let row = c.slots[self.place as usize] as usize;
+            (row, c.rosters[c.calendar.local as usize][row])
+        };
+        let now = agent(game);
+        if agent(before) == now {
+            return;
+        }
+        self.slot = free(&now.1);
+        if self.picked {
+            (self.item, self.picked) = (0, false);
+        }
+    }
+
+    /// The one of the picked place's things that is looked at.
+    fn thing(&self, agent: &Recruit) -> Thing {
+        let (kind, shots) = agent
+            .weapons
+            .get(self.slot as usize)
+            .copied()
+            .unwrap_or((0, 0));
+        Thing {
+            slot: self.slot,
+            kind,
+            shots,
         }
     }
 
@@ -285,6 +349,11 @@ impl Team {
                 .get_mut(k)
                 .ok_or(Error::OffTheRails("a thing let go with nowhere to go"))?;
             *w = held;
+            if let Some((who, thing)) = self.from.take() {
+                let place = game.slots.iter().position(|&s| s as usize == to);
+                let to = place.map_or(who.place, |p| p as u8);
+                self.deals.push(Deal::Give(who, thing, to));
+            }
             self.slot = free(&roster[mine]);
             self.item = 0;
             self.picked = false;
@@ -299,42 +368,36 @@ impl Team {
             }
             if input.right {
                 input.right = false;
-                let roster = &mut game.rosters[local];
                 let carried = id.wrapping_sub(CARRIED) as usize;
                 if id == LIST && self.item != 0 && inside(input.at, MIDDLE) {
-                    // Everything the agent carries filled, as far as the
-                    // money goes.
-                    for w in roster[mine].weapons.iter_mut().filter(|w| w.0 != 0) {
-                        let (kind, full) = (w.0 as usize, gear.reload_full[w.0 as usize] as i32);
-                        let cost = (gear.reload_price[kind] as u32)
-                            .wrapping_mul((full - w.1 as i32) as u32);
-                        if cost <= game.calendar.money
-                            && full > w.1 as i32
-                            && game.calendar.research.weapons[kind - 1] == DONE
-                        {
-                            game.calendar.money -= cost;
-                            w.1 = full as i16;
-                        }
-                    }
+                    game.reload_all(mine);
+                    self.deals.push(Deal::ReloadAll(game.who(self.place)));
                     id = NONE;
-                } else if carried < 8 && roster[mine].weapons[carried].0 != 0 {
+                } else if carried < 8 && game.rosters[local][mine].weapons[carried].0 != 0 {
                     // A carried thing picked up; the rest move up.
-                    let w = &mut roster[mine].weapons;
+                    let from = game.who(self.place);
+                    let w = &mut game.rosters[local][mine].weapons;
                     self.slot = carried as u8;
                     self.picked = true;
                     self.item = w[carried].0;
                     self.tab = 2;
-                    self.held = Some(w[carried]);
-                    w[carried] = (0, 0);
-                    for k in 0..7 {
-                        if w[k].0 == 0 {
-                            w.swap(k, k + 1);
-                        }
-                    }
+                    let (kind, shots) = take(w, carried);
+                    self.held = Some((kind, shots));
+                    self.from = Some((
+                        from,
+                        Thing {
+                            slot: carried as u8,
+                            kind,
+                            shots,
+                        },
+                    ));
+                    id = NONE;
+                } else if id < 4 && self.hands.is_some() {
+                    // Who comes along is whose campaign it is to say.
                     id = NONE;
                 } else if id < 4 {
                     // A place's agent out of the team or into it.
-                    let agent = &mut roster[game.slots[id as usize] as usize];
+                    let agent = &mut game.rosters[local][game.slots[id as usize] as usize];
                     if agent.health > -1 {
                         if agent.place != 0 {
                             game.team_count = game.team_count.wrapping_sub(1);
@@ -358,6 +421,7 @@ impl Team {
         }
         let mut to = None;
         match id {
+            0..=3 if !self.own(id) => {}
             0..=3 => {
                 self.place = id;
                 self.slot = free(&game.rosters[local][game.slots[id as usize] as usize]);
@@ -528,7 +592,6 @@ impl Team {
 
     /// 0x2201C: a click in the right-hand list's box.
     fn list_clicked(&mut self, game: &mut Campaign, at: (u16, u16)) -> Result<(), Error> {
-        let gear = Gear::of(game.edition());
         let local = game.calendar.local as usize;
         let mine = game.slots[self.place as usize] as usize;
         if self.item == 0 {
@@ -537,16 +600,11 @@ impl Team {
                     // A line of the roster: its agent into the picked
                     // place, unless it has a place already.
                     let row = ((at.1 as i32 / 2 - 0x3E) / 6 + 1) as u8;
-                    let roster = &mut game.rosters[local];
-                    let taken = (1..0x13).contains(&row) && !game.slots.contains(&(row - 1));
-                    if taken && roster[row as usize - 1].health > -1 {
-                        if roster[mine].place != 0 {
-                            game.team_count = game.team_count.wrapping_sub(1);
+                    if (1..0x13).contains(&row) {
+                        let who = game.who(self.place);
+                        if game.assign(self.place, row - 1) {
+                            self.deals.push(Deal::Assign(who, row - 1));
                         }
-                        roster[mine].place = 0;
-                        game.slots[self.place as usize] = row - 1;
-                        game.team_count = game.team_count.wrapping_add(1);
-                        roster[row as usize - 1].place = self.place + 1;
                     }
                 }
                 1 => {
@@ -563,7 +621,7 @@ impl Team {
         let everyone: Vec<u8> = if self.for_all {
             let roster = &game.rosters[local];
             (0..4u8)
-                .filter(|&i| roster[game.slots[i as usize] as usize].place != 0)
+                .filter(|&i| roster[game.slots[i as usize] as usize].place != 0 && self.own(i))
                 .collect()
         } else {
             vec![self.place]
@@ -572,40 +630,28 @@ impl Team {
             match (self.tab, self.picked) {
                 (1, false) => {
                     for &i in &everyone {
-                        buy_mod(game, self.item, i);
+                        if game.buy_mod(self.item, i) {
+                            self.deals.push(Deal::Mod(game.who(i), self.item));
+                        }
                     }
                     self.item = 0;
                 }
                 (1, true) => self.item = 0,
                 (2, false) => {
                     for &i in &everyone {
-                        buy_weapon(game, self.item, i);
+                        if game.buy_weapon(self.item, i) {
+                            self.deals.push(Deal::Weapon(game.who(i), self.item));
+                        }
                     }
                     // (The original reckons the next empty one of the
                     // agent's eight here by a wrong agent; it is reckoned
                     // again before it is used.)
                 }
                 (2, true) => {
-                    // Sold: for its price, or a quarter of it when it is
-                    // short of shots.
-                    let w = &mut game.rosters[local][mine].weapons;
-                    let k = self.slot as usize;
-                    let (kind, shots) = w[k];
-                    let of = (self.item as usize).wrapping_sub(1);
-                    let price = game.calendar.research.prices.get(of).copied().unwrap_or(0);
-                    let full = gear.reload_full[kind as usize] as i32;
-                    let gain = if (shots as i32) < full {
-                        price.wrapping_mul(25) / 100
-                    } else {
-                        price
-                    };
-                    game.calendar.money = game.calendar.money.wrapping_add(gain as u32);
+                    let thing = self.thing(&game.rosters[local][mine]);
+                    game.sell(mine, self.slot as usize, self.item);
+                    self.deals.push(Deal::Sell(game.who(self.place), thing));
                     self.item = 0;
-                    w[k] = (0, 0);
-                    for k in k..7 {
-                        w[k] = w[k + 1];
-                        w[k + 1] = (0, 0);
-                    }
                     self.slot = free(&game.rosters[local][mine]);
                     self.picked = false;
                 }
@@ -613,19 +659,9 @@ impl Team {
             }
         } else if inside(at, MIDDLE) {
             if self.picked {
-                // RELOAD.
-                let looked = gear.weapons.get((self.item as usize).wrapping_sub(1));
-                let w = &mut game.rosters[local][mine].weapons[self.slot as usize];
-                if let (Some(looked), Some(own)) =
-                    (looked, gear.weapons.get((w.0 as usize).wrapping_sub(1)))
-                {
-                    let cost =
-                        ((looked.shots as i32 - w.1 as i32) as u32).wrapping_mul(looked.shot_price);
-                    let done = game.calendar.research.weapons[w.0 as usize - 1] == DONE;
-                    if cost <= game.calendar.money && w.1 < own.shots && done {
-                        game.calendar.money -= cost;
-                        w.1 = looked.shots;
-                    }
+                let thing = self.thing(&game.rosters[local][mine]);
+                if game.reload(mine, self.slot as usize, self.item) {
+                    self.deals.push(Deal::Reload(game.who(self.place), thing));
                 }
             }
         } else {
@@ -643,56 +679,6 @@ fn rules(pen: &mut Pen) {
     for y in [0x10E, 0x126, 0x13E] {
         line(pen.page, (0x1F6, y), (0x270, y), 0xEA);
     }
-}
-
-/// 0x23120: a thing built into the agent of a place, if the money is
-/// there and the agent has not that very thing.
-fn buy_mod(game: &mut Campaign, item: u8, place: u8) {
-    let Some(m) = MODS.get((item as usize).wrapping_sub(1)) else {
-        return;
-    };
-    if m.price > game.calendar.money {
-        return;
-    }
-    let agent =
-        &mut game.rosters[game.calendar.local as usize][game.slots[place as usize] as usize];
-    if agent.health <= -1 {
-        return;
-    }
-    // Legs, arms, chest, heart, eyes, brain: three levels each, two
-    // bits of the agent's word each.
-    let (level, shift) = match item {
-        1..=3 => (item, 1),
-        4..=6 => (item - 3, 3),
-        7..=9 => (item - 6, 5),
-        10..=12 => (item - 9, 7),
-        13..=15 => (item - 12, 11),
-        _ => (item - 15, 9),
-    };
-    let (bits, mask) = ((level as u16) << shift, 3u16 << shift);
-    if agent.mods & mask == bits {
-        return;
-    }
-    agent.mods = (agent.mods & !mask) | bits;
-    game.calendar.money -= m.price;
-}
-
-/// 0x23370: a thing for the agent of a place to carry, full, if the
-/// money is there and one of its eight is empty.
-fn buy_weapon(game: &mut Campaign, item: u8, place: u8) {
-    let gear = Gear::of(game.edition());
-    let Some(w) = gear.weapons.get((item as usize).wrapping_sub(1)) else {
-        return;
-    };
-    let agent =
-        &mut game.rosters[game.calendar.local as usize][game.slots[place as usize] as usize];
-    let k = free(agent) as usize;
-    let price = game.calendar.research.prices[item as usize - 1] as u32;
-    if price > game.calendar.money || k >= 8 || agent.health <= -1 {
-        return;
-    }
-    agent.weapons[k] = (item, w.shots);
-    game.calendar.money = game.calendar.money.wrapping_sub(price);
 }
 
 #[cfg(test)]
@@ -714,22 +700,22 @@ mod tests {
         let before = agent(&game).mods;
         let other = game.rosters[game.calendar.local as usize][game.slots[0] as usize].mods;
         // Legs 1: 6000 of the 30000, bits 1-2.
-        buy_mod(&mut game, 1, 1);
+        game.buy_mod(1, 1);
         assert_eq!(
             (agent(&game).mods ^ before, game.calendar.money),
             (1 << 1, 24_000)
         );
         // The same again is not sold twice.
-        buy_mod(&mut game, 1, 1);
+        game.buy_mod(1, 1);
         assert_eq!(game.calendar.money, 24_000);
         // Arms 1: 5000, bits 3-4.
-        buy_mod(&mut game, 4, 1);
+        game.buy_mod(4, 1);
         assert_eq!(
             (agent(&game).mods ^ before, game.calendar.money),
             (1 << 1 | 1 << 3, 19_000)
         );
         // Legs 2 are 30000: not with 19000.
-        buy_mod(&mut game, 2, 1);
+        game.buy_mod(2, 1);
         assert_eq!(
             (agent(&game).mods ^ before, game.calendar.money),
             (1 << 1 | 1 << 3, 19_000)
@@ -737,8 +723,8 @@ mod tests {
         // Eyes are the bits above the brain's: eyes 2 (item 14) is 2 at
         // bit 11, brain 1 (item 16) is 1 at bit 9.
         game.calendar.money = 1_000_000;
-        buy_mod(&mut game, 14, 1);
-        buy_mod(&mut game, 16, 1);
+        game.buy_mod(14, 1);
+        game.buy_mod(16, 1);
         assert_eq!(
             agent(&game).mods ^ before,
             1 << 1 | 1 << 3 | 2 << 11 | 1 << 9
@@ -757,8 +743,8 @@ mod tests {
         let who = game.slots[2] as usize;
         game.rosters[local][who].weapons = [(0, 0); 8];
         // A shotgun (the fourth thing): 250, 11 shots (and the one in it).
-        buy_weapon(&mut game, 4, 2);
-        buy_weapon(&mut game, 4, 2);
+        game.buy_weapon(4, 2);
+        game.buy_weapon(4, 2);
         let w = game.rosters[local][who].weapons;
         assert_eq!(
             (w[0], w[1], w[2], game.calendar.money),
@@ -768,12 +754,12 @@ mod tests {
         // The minigun's price is kept below nought in the table: read as
         // the original reads it, no money is enough.
         game.calendar.money = u32::MAX / 2;
-        buy_weapon(&mut game, 6, 2);
+        game.buy_weapon(6, 2);
         assert_eq!(free(&game.rosters[local][who]), 2);
         // The ninth has nowhere to go and is not paid for.
         game.calendar.money = 30_000;
         for _ in 0..7 {
-            buy_weapon(&mut game, 4, 2);
+            game.buy_weapon(4, 2);
         }
         assert_eq!(
             (free(&game.rosters[local][who]), game.calendar.money),

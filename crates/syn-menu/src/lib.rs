@@ -26,7 +26,7 @@
 //! The screens ported: the main menu (`main_menu`), the world map (`map`,
 //! `world`), the briefing (`brief`), the team (`team`, `gear`), research
 //! (`research`; `lists` is what it shares with the team's), the
-//! debriefing (`debrief`), configure company (`configure`), and load and
+//! debriefing (`debrief`; what the two before it do to the campaign is in `deal`), configure company (`configure`), and load and
 //! save (`saves`, with the files' form in `record`); names are typed by
 //! `typing`, and those that cheat are in `cheats`. Of the game for one
 //! player that is all; the loop stops where the original would go into the
@@ -37,6 +37,7 @@ mod campaign;
 mod cheats;
 mod clear;
 mod configure;
+pub mod deal;
 mod debrief;
 pub mod film;
 mod gear;

@@ -25,7 +25,7 @@
 > **No game data is included.** You need your own copy of Syndicate. Open Syndicate replaces the
 > game's program, not its world: every map, agent, sound and briefing comes from your copy.
 
-> **0.7.3 is an early test release.** The whole game is in, and its rules have been checked at length
+> **0.7.4 is an early test release.** The whole game is in, and its rules have been checked at length
 > against the original, but few people have played it through yet, and the Windows and macOS builds
 > have been compiled but not played. Save often, and please [report what goes wrong](../../issues).
 
@@ -153,12 +153,17 @@ for two players, one each for four.
 1. The host presses **Choose a mission** and carries on with their campaign as ever: load a game or begin one,
    then the map, the briefing, the team. **ACCEPT** there leads back to the lobby. (So does **Esc** on the main
    menu, with nothing chosen.)
-2. The others press **Ready**, and the host's **Begin** takes everybody along.
-3. You see each other's agents and their health, but only order your own about. A click on a partner's agent
+2. Between missions the others equip their own agents with **Your agents** in the lobby: mods, weapons,
+   reloads, or another agent from the roster in the place of one of theirs. **RESEARCH** is there too. **ACCEPT**
+   leads back to the lobby. It can be done while the host is choosing.
+3. The others press **Ready**, and the host's **Begin** takes everybody along. It doesn't begin before everybody
+   is back in the lobby.
+4. You see each other's agents and their health, but only order your own about. A click on a partner's agent
    follows it, and a right click on its box looks at it.
 
-It's the host's campaign: the money, the territory and whoever is persuaded are theirs, and so is the save. The
-others see the same debriefing and are then back in the lobby. Their own campaigns stay as they were.
+Money and research are shared: what one of you spends is gone for all, and shows on everybody's screen at once.
+It stays the host's campaign: the map, who is in the team and the save are theirs. The others see the same
+debriefing and are then back in the lobby. Their own campaigns stay as they were.
 
 - There's no pausing. When the mission is won it goes on until everybody has pressed **Space**.
 - **Esc**, once you've said yes, takes you out alone, and your agents go to those who stay. The host's abandons
@@ -367,7 +372,7 @@ cargo run --release -p syn-game -- ~/Games/syndicate   # or give it the folder
 Without sound: `cargo run --release -p syn-game --no-default-features`.
 
 **Packages.** Every push to `main` builds the Linux, Windows and macOS packages on GitHub Actions
-(download them from the run's page), and pushing a tag like `v0.7.3` publishes them as a release.
+(download them from the run's page), and pushing a tag like `v0.7.4` publishes them as a release.
 To make them on your own Linux machine:
 
 ```sh

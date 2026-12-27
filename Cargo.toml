@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/syn-formats", "crates/syn-tools", "crates/syn-viewer", "crates/syn-engine", "crates/syn-music", "crates/syn-menu", "crates/syn-mission", "crates/syn-net", "crates/syn-shell", "crates/syn-game"]
 
 [workspace.package]
-version = "0.7.3"
+version = "0.7.4"
 edition = "2021"
 license = "GPL-3.0-or-later"
 

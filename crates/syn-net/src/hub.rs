@@ -2,6 +2,7 @@
 //! go in, messages come out.
 
 use crate::message::{fit, Begin, Down, Hello, Lobby, No, Played, Someone, Up, EVENTS};
+use crate::patch::mend;
 use crate::TURN;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
@@ -34,6 +35,10 @@ struct Person {
     /// Its agents; none until they have come.
     company: Option<Company>,
     ready: bool,
+    /// Out of the lobby, with the agents.
+    busy: bool,
+    /// The number of the last of this player's doings that is in the campaign.
+    dealt: u32,
     ping: u16,
     heard: Duration,
     /// Since when the connection is gone.
@@ -75,7 +80,7 @@ pub struct Hub {
     host_token: u64,
     people: Vec<Person>,
     mission: u16,
-    /// The campaign it is of, if it is played together.
+    /// The campaign it is of, if it is played together, as its owner has it now.
     campaign: Vec<u8>,
     playing: Option<Match>,
     /// The hub's player wants to begin, since when.
@@ -156,6 +161,7 @@ impl Hub {
             name: p.name.clone(),
             host: p.token == self.host_token,
             ready: p.ready,
+            busy: p.busy,
             here: p.peer.is_some(),
             playing: p.playing.map(|n| n as u8),
             ping: p.ping,
@@ -215,16 +221,38 @@ impl Hub {
                 self.mission = m;
                 self.tell_lobby();
             }
-            // (With nothing in it there is no mission any more.)
-            Up::Campaign { mission, campaign } if host && self.playing.is_none() => {
-                (self.mission, self.campaign) = (mission, campaign);
+            // (A mission that is on has its own.)
+            Up::Campaign(campaign) if host => {
+                self.campaign = campaign;
+                (0..self.people.len()).for_each(|n| self.tell_campaign(n));
+            }
+            Up::Change { patch, dealt } if host => self.change(patch, dealt),
+            Up::Deals { number, deals } if !host && self.offer.played.together => {
+                let name = self.people[n].name.clone();
+                let host = self.people.iter().find(|p| p.token == self.host_token);
+                if let Some(peer) = host.and_then(|p| p.peer) {
+                    self.out.push((
+                        peer,
+                        Down::Deals {
+                            name,
+                            number,
+                            deals,
+                        },
+                    ));
+                }
+            }
+            // (With the agents one has still something to do.)
+            Up::Busy(busy) if self.offer.played.together => {
+                let p = &mut self.people[n];
+                (p.busy, p.ready) = (busy, p.ready && !busy);
                 self.tell_lobby();
             }
             Up::Begin if host && self.playing.is_none() => {
                 self.begins = Some(now);
                 self.begin(now);
             }
-            Up::Mission(_) | Up::Begin | Up::Campaign { .. } => {}
+            Up::Mission(_) | Up::Begin | Up::Busy(_) => {}
+            Up::Campaign(_) | Up::Change { .. } | Up::Deals { .. } => {}
             Up::Played {
                 game: g,
                 turns,
@@ -300,6 +328,8 @@ impl Hub {
                     peer: None,
                     company: None,
                     ready: false,
+                    busy: false,
+                    dealt: 0,
                     ping: 0,
                     heard: now,
                     gone: None,
@@ -316,9 +346,39 @@ impl Hub {
         let (token, name) = (p.token, p.name.clone());
         let lobby = self.lobby();
         self.out.push((peer, Down::Welcome { token, name, lobby }));
+        self.tell_campaign(n);
         self.tell_lobby();
         if self.people[n].playing.is_some() {
             self.catch_up(n, have);
+        }
+    }
+
+    /// The campaign that is played together, to one of the others.
+    fn tell_campaign(&mut self, n: usize) {
+        let p = &self.people[n];
+        if let Some(peer) = p.peer.filter(|_| p.token != self.host_token) {
+            if !self.campaign.is_empty() {
+                let (campaign, dealt) = (self.campaign.clone(), p.dealt);
+                self.out.push((peer, Down::Campaign { campaign, dealt }));
+            }
+        }
+    }
+
+    /// What has changed in the campaign, by whose doings if by somebody's; and all are told.
+    fn change(&mut self, patch: Vec<u8>, dealt: Option<(String, u32)>) {
+        if mend(&mut self.campaign, &patch).is_err() {
+            return;
+        }
+        if let Some((name, number)) = dealt {
+            if let Some(p) = self.people.iter_mut().find(|p| p.name == name) {
+                p.dealt = number;
+            }
+        }
+        for p in self.people.iter().filter(|p| p.token != self.host_token) {
+            if let Some(peer) = p.peer {
+                let (patch, dealt) = (patch.clone(), p.dealt);
+                self.out.push((peer, Down::Change { patch, dealt }));
+            }
         }
     }
 
@@ -372,7 +432,8 @@ impl Hub {
     }
 
     /// All who are here, by their order in the lobby. (Who wants to is to see to it
-    /// that they are ready: the hub's player can begin without somebody.)
+    /// that they are ready: the hub's player can begin without somebody.) Between a campaign's
+    /// missions all have to be back in it.
     ///
     /// Somebody let in this very moment has yet to say with what agents, and is waited for;
     /// who does not say it is no player.
@@ -389,7 +450,9 @@ impl Hub {
             self.refuse(peer, No::Garbled);
             self.gone(peer, now);
         }
-        if self.offer.played.together && self.campaign.is_empty() {
+        let away = |p: &Person| p.busy && p.peer.is_some();
+        let unchosen = self.campaign.is_empty() || self.mission == 0;
+        if self.offer.played.together && (unchosen || self.people.iter().any(away)) {
             return;
         }
         self.people.retain(|p| p.peer.is_some());
@@ -407,7 +470,7 @@ impl Hub {
                 .iter()
                 .filter_map(|p| p.company.clone())
                 .collect(),
-            campaign: std::mem::take(&mut self.campaign),
+            campaign: self.campaign.clone(),
         };
         if self.offer.played.together {
             // The campaign goes on from this mission: the next is yet to be chosen.
@@ -415,6 +478,7 @@ impl Hub {
         }
         for (n, p) in self.people.iter_mut().enumerate() {
             (p.playing, p.loaded, p.ready, p.astray) = (Some(n), false, false, 0);
+            p.busy = false;
             p.waiting.clear();
         }
         self.playing = Some(Match {

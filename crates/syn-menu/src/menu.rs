@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use crate::brief::{self, Brief, Left};
 use crate::campaign::Campaign;
 use crate::configure::Configure;
+use crate::deal::Deal;
 use crate::debrief::{self, Debrief};
 use crate::film::{due, Cue, Film, Line, Played, NO_SCRIPT};
 use crate::input::{key, Input, NO_KEY};
@@ -71,6 +72,9 @@ pub enum Round {
     /// The debriefing of another's campaign, for whoever has played along: from
     /// there it is back to the others.
     Guest,
+    /// The team's screen and research of another's campaign, for whoever has some of its agents
+    /// in hand (`Menu::hand`). Its days go by at its owner's.
+    Hand,
 }
 
 /// What the screens run with, whatever game is on.
@@ -260,6 +264,15 @@ impl Room {
         }
     }
 
+    /// What was done to the campaign in its last pass.
+    fn deals(&mut self) -> Vec<Deal> {
+        match self {
+            Room::Team(team) => std::mem::take(&mut team.deals),
+            Room::Research(lab) => std::mem::take(&mut lab.deals),
+            _ => Vec::new(),
+        }
+    }
+
     /// A pass of its loop, after the calendar's; `Some` when it is left.
     fn pass(
         &mut self,
@@ -301,6 +314,10 @@ pub struct Menu {
     pub round: Round,
     /// No time goes by here: something of the program's own is over the screens.
     pub held: bool,
+    /// The places whose agents are this player's, when they are not all.
+    hands: Option<[bool; 4]>,
+    /// What this player has done to another's campaign, to be done to that one itself.
+    deals: Vec<Deal>,
     /// There are others to play with (AR 0x6500E): the main menu's fourth
     /// line, which *American Revolt* has, can be gone to.
     pub others: bool,
@@ -430,6 +447,8 @@ impl Menu {
                 _ => Round::Alone,
             },
             held: false,
+            hands: None,
+            deals: Vec::new(),
             others: false,
             room: None,
             last_pass: None,
@@ -476,7 +495,7 @@ impl Menu {
         if !self.words.is_empty() {
             self.words = self.brief_words()?;
         }
-        if self.film.is_some() || self.todo.front() != Some(&Op::Pass) {
+        if !self.idle() {
             return Ok(());
         }
         let words = matches!(self.room, Some(Room::Brief(_))).then(|| self.brief_words());
@@ -556,6 +575,18 @@ impl Menu {
         self.film.is_some()
     }
 
+    /// The screen that is on has been come into, and hears of the mouse and the keys: no way to
+    /// or from it is being shown, or about to be. (What is clicked before is not taken.)
+    pub fn listens(&self) -> bool {
+        let own = self.room.is_some() || self.screen == Screen::MainMenu;
+        own && self.idle()
+    }
+
+    /// Nothing is to be done before the next pass.
+    fn idle(&self) -> bool {
+        self.film.is_none() && self.todo.front() == Some(&Op::Pass)
+    }
+
     /// Its file, how many frames it has had (0x5BDE4), and the pace.
     pub fn film(&self) -> Option<(&str, u16, u32)> {
         let film = self.film.as_ref()?;
@@ -564,6 +595,62 @@ impl Menu {
 
     pub fn screen(&self) -> Screen {
         self.screen
+    }
+
+    /// Something is held by the mouse, and in nobody's hands: the campaign must not be changed
+    /// under it.
+    pub fn holding(&self) -> bool {
+        matches!(&self.room, Some(Room::Team(t)) if t.holding())
+    }
+
+    /// The campaign changed from elsewhere, and whose its agents are. False: not now, as
+    /// something of it is on the move.
+    fn change(&mut self, hands: Option<[bool; 4]>, with: impl FnOnce(&mut Campaign)) -> bool {
+        if self.holding() {
+            return false;
+        }
+        let before = self.game.clone();
+        with(&mut self.game);
+        self.hands = hands;
+        // (The pass that may be drawn again is one with the campaign as it is now.)
+        let again = self.last_pass.as_mut().map(|b| {
+            b.game.clone_from(&self.game);
+            &mut b.room
+        });
+        for room in self.room.iter_mut().chain(again) {
+            if let Room::Team(team) = room {
+                team.hand(hands);
+                team.disturbed(&before, &self.game);
+            }
+        }
+        true
+    }
+
+    /// Another's campaign as it is now, some of whose agents are in this player's hands
+    /// (`Round::Hand`). False: later.
+    pub fn hand(&mut self, new: Campaign, hands: [bool; 4]) -> bool {
+        self.change(Some(hands), |game| {
+            // (What is this machine's own stays.)
+            let (switches, shelf) = (game.switches, std::mem::take(&mut game.shelf));
+            *game = Campaign {
+                switches,
+                shelf,
+                ..new
+            };
+        })
+    }
+
+    /// What another player has done with the agents in that one's hands, done to this campaign.
+    /// False: later.
+    pub fn deal(&mut self, deals: &[Deal], hands: [bool; 4]) -> bool {
+        self.change(self.hands, |game| {
+            deals.iter().for_each(|&d| game.deal(d, hands));
+        })
+    }
+
+    /// What has been done here since this was asked last.
+    pub fn dealt(&mut self) -> Vec<Deal> {
+        std::mem::take(&mut self.deals)
     }
 
     /// The pointer's picture and colours, if what is shown has a pointer: the
@@ -880,7 +967,10 @@ impl Menu {
                     words, &mission, map, kinds, signs, pen, game,
                 )?))
             }
-            Screen::Team => Room::Team(Team::new(load("MLOGOS.DAT")?, pen, game)),
+            Screen::Team => {
+                let signs = load("MLOGOS.DAT")?;
+                Room::Team(Team::new(signs, pen, game, self.hands))
+            }
             Screen::Research => Room::Research(Lab::new(load("MLOGOS.DAT")?, pen)),
             Screen::LoadSave => Room::Saves(Saves::new(self.setup.saves.clone(), pen, game, input)),
             Screen::Configure => {
@@ -930,6 +1020,10 @@ impl Menu {
             }));
         }
         let left = room.pass(pen, game, input, day, &mut step.trouble)?;
+        let deals = room.deals();
+        if self.round == Round::Hand {
+            self.deals.extend(deals);
+        }
         step.show = true;
         self.pointed = true;
         let Some(Left { to, at_once }) = left else {
@@ -950,7 +1044,8 @@ impl Menu {
             to => to,
         };
         let gone = match (self.round, to) {
-            (Round::Guest, _)
+            (Round::Hand, Screen::Team | Screen::Research) => None,
+            (Round::Guest | Round::Hand, _)
             | (Round::Host, Screen::Mission)
             | (Round::Match, Screen::Mission | Screen::MainMenu) => Some(Leave::Lobby),
             _ => None,
@@ -980,7 +1075,7 @@ impl Menu {
     /// take note of the end of research (0x36190) on a day gone by, which
     /// is here; the research screen itself does at every pass.
     ///
-    /// In a network game only the date goes on, and research.
+    /// In a network game only the date goes on, and research; in another's campaign nothing.
     fn calendar(&mut self, clock: Clock) -> Option<bool> {
         if self.held
             || !self
@@ -991,6 +1086,7 @@ impl Menu {
         }
         let c = &mut self.game.calendar;
         let day = match self.round {
+            Round::Hand => false,
             Round::Match => c.pass_network(0xFC0),
             _ => c.pass(&mut self.game.rng, 0xFC0),
         };

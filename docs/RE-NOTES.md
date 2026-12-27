@@ -2547,5 +2547,22 @@ What is played is the hub's to say (`syn_net::message::Played`, in the lobby sin
 machine, and has the hub's put on. What one had before is put on again afterwards (`Home`), but for the host of a campaign, who goes on
 with it alone.
 
+## The others' agents between two missions (after 0.7.3)
+
+The port's own. Whoever plays along with another's campaign has the original's team screen and research on a copy of it. What those screens
+do to a campaign (0x23120, 0x23370, 0x2201C's SELL and RELOAD, the roster's line, the thing carried by the mouse, research begun, 0x359E6, and funded, 0x35908)
+is in one module now, `syn_menu::deal`, with a word for each (`Deal`); the screens themselves call it, for one player as well.
+
+* **One campaign, its owner's.** `parcel::pack` of it goes to all, and from then on what has changed in it (`syn_net`'s `patch`), whenever it has.
+  Protocol 5.
+* **What another does** goes to the owner's machine as `Deal`s and is done there by the same routines, one after the other as it comes: with the money
+  that is there *then*, with a thing only if that very thing is still in that hand, and only with agents of that player's
+  (`syn_engine::together::hands`: as the mission will deal them out). With the money for one of two purchases one is made.
+* **Until it is back** the player's own machine shows the campaign as last heard of with what has been done since laid over it
+  (`Client::pending`); what the owner would not do is gone again with the next that comes.
+* **A thing held by the mouse** is in nobody's hands in the original's records: nothing is changed or sent while there is one.
+* The days, the taxes and research's hours go by at the owner's alone. Who comes along is the owner's to say (the right button on a place).
+* **Begin** waits until everybody is back in the lobby (`Someone::busy`), from the debriefing as well.
+
 Who walks out of a match that is not decided still has COMPLETED in the debriefing, and the pictures of a mission won: that is the original's
 (AR 0x25010).

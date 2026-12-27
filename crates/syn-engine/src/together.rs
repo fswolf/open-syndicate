@@ -76,6 +76,13 @@ fn deal(places: &[usize], players: usize) -> [Option<u8>; 4] {
     owner
 }
 
+/// The places whose agents are player `n`'s of so many, in the mission that this team (`placed`:
+/// the places somebody is in) goes into next.
+pub fn hands(placed: [bool; 4], players: usize, n: usize) -> [bool; 4] {
+    let filled: Vec<usize> = (0..4).filter(|&k| placed[k]).collect();
+    deal(&filled, players.clamp(1, PLAYERS)).map(|o| o == Some(n as u8))
+}
+
 impl Together {
     pub fn owns(&self, n: usize, place: usize) -> bool {
         self.owner.get(place).copied().flatten() == Some(n as u8)

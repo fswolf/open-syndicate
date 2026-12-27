@@ -211,6 +211,12 @@ impl Campaign {
         }
     }
 
+    /// The places of the team that an agent goes along in.
+    pub fn placed(&self) -> [bool; 4] {
+        let roster = &self.rosters[self.calendar.local as usize];
+        self.slots.map(|row| roster[row as usize].place != 0)
+    }
+
     /// What goes into the mission gone to: the players' agents, the weapon
     /// types researched, the calendar, the players' colours.
     pub fn into_mission(&self) -> (Start, Calendar, [u8; 8]) {

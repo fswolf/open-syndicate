@@ -377,10 +377,10 @@ impl Game {
 
     /// What there is to be told on the screens between missions: what one is there for, and how
     /// one comes to the others.
-    fn errand(&self) -> Option<&'static str> {
+    fn errand(&self) -> Option<String> {
         self.network.as_ref()?.party.as_ref()?;
         // (On the other screens it would lie over something, and says nothing new.)
-        Some(match (self.round(), self.menu.screen()) {
+        let words = match (self.round(), self.menu.screen()) {
             (Round::Match, Screen::Team) => "Equip your team, then ACCEPT.",
             (Round::Host, Screen::MainMenu) => {
                 "Co-op: load or begin a campaign, then pick a mission.  Esc: the lobby"
@@ -388,8 +388,14 @@ impl Game {
             (Round::Host, Screen::Brief | Screen::Team) => {
                 "Co-op: pick a mission, then ACCEPT the team."
             }
+            (Round::Hand, Screen::Team) => {
+                let mut words = self.own_agents()?;
+                words[..1].make_ascii_uppercase();
+                return Some(words);
+            }
             _ => return None,
-        })
+        };
+        Some(words.to_string())
     }
 
     /// The others looked after, whatever is on the screen. Whether there is
@@ -403,6 +409,7 @@ impl Game {
             (n.party, n.panel.said) = (None, why);
         }
         self.arrive();
+        self.keep_together();
         self.tell_together();
         let errand = self.errand();
         let waits = self.waits_together();
@@ -414,7 +421,7 @@ impl Game {
             (Some(_), _) => waits.or_else(|| n.party.as_mut().and_then(Party::line)),
             (None, false) => {
                 let news = n.party.as_ref().and_then(Party::news);
-                news.or(errand.map(String::from))
+                news.or(errand)
             }
             (None, true) => None,
         };

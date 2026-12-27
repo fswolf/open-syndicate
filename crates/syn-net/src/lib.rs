@@ -19,8 +19,11 @@
 //!   mission (or another's, if they are playing together).
 //!
 //! A match is between companies; or all play a mission of the hub's own player's campaign
-//! together (`syn_engine::together`, `message::Played::together`). That campaign goes
-//! to everyone with the beginning, as so many bytes: only the game knows what is in them.
+//! together (`syn_engine::together`, `message::Played::together`). That campaign, as it stands,
+//! is with everybody all the time, as so many bytes: only the game knows what is in them. Its
+//! owner's machine sends what changes in it. What another player does with it between two
+//! missions goes to that machine, is done there, and is in what comes from it next: until then
+//! it is that player's machine that adds it to what it shows (`client::Client::pending`).
 //!
 //! Which of the two games, and whether it is a match or a campaign, is the choice of the hub's
 //! own player. Who joins says what copies there are on the machine and is told what is played.
@@ -28,7 +31,7 @@
 //! The hub's own player is a client like all others, over the machine's own
 //! address, so there is one way through all of this.
 //!
-//! * `wire`, `message`: how things are put into bytes;
+//! * `wire`, `message`: how things are put into bytes; `patch`: what of many has changed;
 //! * `hub`: what the hub does, without a socket or a clock in it;
 //! * `serve`: the sockets around the hub; `door`: the router before it;
 //! * `client`: a player's end.
@@ -38,12 +41,13 @@ pub mod client;
 pub mod door;
 pub mod hub;
 pub mod message;
+mod patch;
 pub mod serve;
 mod wire;
 
 /// Goes up with anything that makes two builds not play together: what is
 /// sent, or what the engine makes of an order.
-pub const PROTOCOL: u16 = 4;
+pub const PROTOCOL: u16 = 5;
 
 /// The port when none is named.
 pub const PORT: u16 = 19930;

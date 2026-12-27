@@ -11,6 +11,7 @@
 use syn_engine::research::{Research, DONE, FUNDING, MOD_UNIT};
 
 use crate::campaign::Campaign;
+use crate::deal::Deal;
 use crate::gear::{Gear, MODS, MOD_NAMES};
 use crate::input::Input;
 use crate::lists::{closer_mod, closer_weapon, lines, list, list_line, Place, LOWER, RIGHT};
@@ -143,6 +144,8 @@ pub struct Lab {
     picked: u8,
     asked: bool,
     passes: u16,
+    /// What has been done, until it is taken from here.
+    pub(crate) deals: Vec<Deal>,
 }
 
 /// 0x36350: what a thing to carry is called here.
@@ -174,6 +177,7 @@ impl Lab {
             picked: 0x1F,
             asked: false,
             passes: 0xFFFF,
+            deals: Vec::new(),
         }
     }
 
@@ -198,7 +202,10 @@ impl Lab {
         let research = &mut game.calendar.research;
         let mut to = None;
         match id {
-            MORE | LESS if !self.asked && research.kind != 0 => research.fund(id == MORE),
+            MORE | LESS if !self.asked && research.kind != 0 => {
+                research.fund(id == MORE);
+                self.deals.push(Deal::Fund(id == MORE));
+            }
             MODS_TAB | EQUIP_TAB => {
                 self.equip = id == EQUIP_TAB;
                 (self.looked_at, self.asked) = (0, false);
@@ -234,6 +241,7 @@ impl Lab {
         if inside(input.at, BEGIN) {
             let kind = if self.equip { 2 } else { 1 };
             research.begin(kind, self.picked as usize);
+            self.deals.push(Deal::Research(kind, self.picked));
             self.asked = false;
         }
         if inside(input.mouse, CLOSE) {
@@ -382,6 +390,7 @@ mod tests {
             picked: 0x1F,
             asked: false,
             passes: 0xFFFF,
+            deals: Vec::new(),
         }
     }
 

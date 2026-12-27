@@ -54,6 +54,8 @@ pub struct Someone {
     /// Whose machine is the hub.
     pub host: bool,
     pub ready: bool,
+    /// Not back in the lobby: with the agents still, between two of a campaign's missions.
+    pub busy: bool,
     /// The connection is there.
     pub here: bool,
     /// The number played with, in the match.
@@ -74,6 +76,9 @@ pub struct Lobby {
 
 /// The longest a campaign can be. (Of *American Revolt* it is some 49,000.)
 pub const CAMPAIGN: usize = 56 * 1024;
+
+/// The longest that what a player has done to a campaign can be, at a time.
+pub const DEALS: usize = 4096;
 
 /// The most events a turn holds: the hub keeps the rest for the next.
 pub const EVENTS: usize = 64;
@@ -99,14 +104,25 @@ pub enum Up {
     /// The agents to play with: once it is known what is played, and whenever they have changed.
     Company(Box<Company>),
     Ready(bool),
-    /// The hub's own player only: the mission; that with the campaign it is of; and to
-    /// begin.
+    /// Out of the lobby for a while, or back in it: nothing begins without this player.
+    Busy(bool),
+    /// The hub's own player only: the mission, and to begin.
     Mission(u16),
-    Campaign {
-        mission: u16,
-        campaign: Vec<u8>,
-    },
     Begin,
+    /// The hub's own player only: the campaign that is played together, as it is now; and what
+    /// has changed in it since (`patch`). Of whose doings it is, if of somebody's, and by which
+    /// of them: the name, and the number that came with them.
+    Campaign(Vec<u8>),
+    Change {
+        patch: Vec<u8>,
+        dealt: Option<(String, u32)>,
+    },
+    /// The others only: what one of them has done with the agents and the money of that
+    /// campaign, for its owner to do. The number goes up by one each time.
+    Deals {
+        number: u32,
+        deals: Vec<u8>,
+    },
     /// So many turns of the match are played, and what the mission is by then
     /// (`World::digest`); 0 when it is loaded.
     Played {
@@ -157,6 +173,22 @@ pub enum Down {
     },
     No(No),
     Lobby(Lobby),
+    /// The campaign that is played together, and what has changed in it; with the number of the
+    /// last of this player's doings that is in it.
+    Campaign {
+        campaign: Vec<u8>,
+        dealt: u32,
+    },
+    Change {
+        patch: Vec<u8>,
+        dealt: u32,
+    },
+    /// To the hub's own player: somebody's doings.
+    Deals {
+        name: String,
+        number: u32,
+        deals: Vec<u8>,
+    },
     Begin(Box<Begin>),
     /// Turns of the match from number `first` on.
     Turns {
@@ -185,14 +217,15 @@ fn company(g: &mut Get) -> Result<Company, Garbled> {
     Ok(Company { roster, money })
 }
 
-fn put_campaign(p: &mut Put, c: &[u8]) {
-    p.u32(c.len() as u32);
-    p.bytes(c);
+fn put_long(p: &mut Put, b: &[u8]) {
+    p.u32(b.len() as u32);
+    p.bytes(b);
 }
 
-fn campaign(g: &mut Get) -> Result<Vec<u8>, Garbled> {
+/// So many bytes, `most` at the most.
+fn long(g: &mut Get, most: usize) -> Result<Vec<u8>, Garbled> {
     match g.u32()? as usize {
-        n if n <= CAMPAIGN => Ok(g.bytes(n)?.to_vec()),
+        n if n <= most => Ok(g.bytes(n)?.to_vec()),
         _ => Err(Garbled),
     }
 }
@@ -236,7 +269,7 @@ fn put_lobby(p: &mut Put, l: &Lobby) {
     p.u8(l.people.len() as u8);
     for s in &l.people {
         p.words(&s.name);
-        for f in [s.host, s.ready, s.here] {
+        for f in [s.host, s.ready, s.busy, s.here] {
             p.u8(f as u8);
         }
         p.u8(s.playing.unwrap_or(0xFF));
@@ -256,6 +289,7 @@ fn lobby(g: &mut Get) -> Result<Lobby, Garbled> {
             name: g.words()?,
             host: g.flag()?,
             ready: g.flag()?,
+            busy: g.flag()?,
             here: g.flag()?,
             playing: match g.u8()? {
                 0xFF => None,
@@ -368,10 +402,27 @@ impl Up {
                 p.u8(8);
                 p.u64(*at);
             }
-            Up::Campaign { mission, campaign } => {
+            Up::Campaign(campaign) => {
                 p.u8(9);
-                p.u16(*mission);
-                put_campaign(&mut p, campaign);
+                put_long(&mut p, campaign);
+            }
+            Up::Change { patch, dealt } => {
+                p.u8(10);
+                put_long(&mut p, patch);
+                p.u8(dealt.is_some() as u8);
+                if let Some((name, number)) = dealt {
+                    p.words(name);
+                    p.u32(*number);
+                }
+            }
+            Up::Deals { number, deals } => {
+                p.u8(11);
+                p.u32(*number);
+                put_long(&mut p, deals);
+            }
+            Up::Busy(b) => {
+                p.u8(12);
+                p.u8(*b as u8);
             }
         }
         p.0
@@ -424,10 +475,19 @@ impl Up {
             }
             7 => Up::Leave { game: g.u32()? },
             8 => Up::Pong(g.u64()?),
-            9 => Up::Campaign {
-                mission: g.u16()?,
-                campaign: campaign(&mut g)?,
+            9 => Up::Campaign(long(&mut g, CAMPAIGN)?),
+            10 => Up::Change {
+                patch: long(&mut g, CAMPAIGN)?,
+                dealt: match g.flag()? {
+                    true => Some((g.words()?, g.u32()?)),
+                    false => None,
+                },
             },
+            11 => Up::Deals {
+                number: g.u32()?,
+                deals: long(&mut g, DEALS)?,
+            },
+            12 => Up::Busy(g.flag()?),
             _ => return Err(Garbled),
         };
         g.end()?;
@@ -478,7 +538,7 @@ impl Down {
                     p.words(name);
                     put_company(&mut p, c);
                 }
-                put_campaign(&mut p, &b.campaign);
+                put_long(&mut p, &b.campaign);
             }
             Down::Turns { game, first, turns } => {
                 p.u8(4);
@@ -494,6 +554,26 @@ impl Down {
             Down::Ping(at) => {
                 p.u8(6);
                 p.u64(*at);
+            }
+            Down::Campaign { campaign, dealt } => {
+                p.u8(7);
+                p.u32(*dealt);
+                put_long(&mut p, campaign);
+            }
+            Down::Change { patch, dealt } => {
+                p.u8(8);
+                p.u32(*dealt);
+                put_long(&mut p, patch);
+            }
+            Down::Deals {
+                name,
+                number,
+                deals,
+            } => {
+                p.u8(9);
+                p.words(name);
+                p.u32(*number);
+                put_long(&mut p, deals);
             }
         }
         p.0
@@ -535,7 +615,7 @@ impl Down {
                     you,
                     names,
                     companies,
-                    campaign: campaign(&mut g)?,
+                    campaign: long(&mut g, CAMPAIGN)?,
                 }))
             }
             4 => {
@@ -545,6 +625,19 @@ impl Down {
             }
             5 => Down::Astray { game: g.u32()? },
             6 => Down::Ping(g.u64()?),
+            7 => Down::Campaign {
+                dealt: g.u32()?,
+                campaign: long(&mut g, CAMPAIGN)?,
+            },
+            8 => Down::Change {
+                dealt: g.u32()?,
+                patch: long(&mut g, CAMPAIGN)?,
+            },
+            9 => Down::Deals {
+                name: g.words()?,
+                number: g.u32()?,
+                deals: long(&mut g, DEALS)?,
+            },
             _ => return Err(Garbled),
         };
         g.end()?;
@@ -603,10 +696,20 @@ mod tests {
             },
             Up::Leave { game: 1 },
             Up::Pong(1 << 40),
-            Up::Campaign {
-                mission: 12,
-                campaign: vec![1, 2, 3],
+            Up::Campaign(vec![1, 2, 3]),
+            Up::Change {
+                patch: vec![4, 5],
+                dealt: Some(("Bob".into(), 7)),
             },
+            Up::Change {
+                patch: vec![],
+                dealt: None,
+            },
+            Up::Deals {
+                number: 3,
+                deals: vec![6; 8],
+            },
+            Up::Busy(true),
         ]
     }
 
@@ -620,6 +723,7 @@ mod tests {
                 name: "Ann".into(),
                 host: true,
                 ready: false,
+                busy: true,
                 here: true,
                 playing: Some(7),
                 ping: 45,
@@ -653,6 +757,19 @@ mod tests {
             },
             Down::Astray { game: 3 },
             Down::Ping(8),
+            Down::Campaign {
+                campaign: vec![1, 2],
+                dealt: 5,
+            },
+            Down::Change {
+                patch: vec![3],
+                dealt: 6,
+            },
+            Down::Deals {
+                name: "Bob".into(),
+                number: 7,
+                deals: vec![8; 16],
+            },
         ];
         let why = [
             No::Full,

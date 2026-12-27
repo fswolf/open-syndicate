@@ -2,8 +2,10 @@
 //! machine's own hub if it is the one the others come to; what the lobby has to show
 //! of them, and what is said over the game's picture when one of them goes.
 
+use super::together::list;
 use std::time::{Duration, Instant};
 use syn_engine::network::{Sent, Turn};
+use syn_engine::together;
 use syn_menu::parcel;
 use syn_mission::Others;
 use syn_net::client::{Client, Status, Why};
@@ -34,6 +36,9 @@ pub struct Party {
     server: Option<Server>,
     door: Option<Doorman>,
     addresses: Vec<std::net::IpAddr>,
+    /// The places in the team of the campaign played together that somebody goes along in, once
+    /// that is known.
+    pub placed: Option<[bool; 4]>,
     /// The lobby as it was at the last look.
     before: Lobby,
     said: Option<(String, Instant)>,
@@ -48,6 +53,7 @@ impl Party {
             server: None,
             door: None,
             addresses: Vec::new(),
+            placed: None,
             before: Lobby::default(),
             said: None,
             turns: (0, Instant::now()),
@@ -123,6 +129,12 @@ impl Party {
             let new = now.people.iter().find(came);
             said = new.map(|p| format!("{} has joined.", p.name)).or(said);
         }
+        let chosen = self.together() && self.before.mission == 0 && now.mission != 0;
+        let news = chosen && !now.on && !self.before.people.is_empty() && !self.hosts();
+        if let Some(host) = now.people.iter().find(|p| p.host && news) {
+            let place = parcel::place(now.mission).unwrap_or_default();
+            said = Some(format!("{} has chosen {place}, and waits.", host.name));
+        }
         for was in &self.before.people {
             if Some(&was.name) == me.as_ref() || was.playing.is_none() {
                 continue;
@@ -191,6 +203,36 @@ impl Party {
         people.iter().filter(|p| p.here).count()
     }
 
+    /// Who has yet to come back to the lobby.
+    pub fn away(&self) -> Option<String> {
+        let people = self.client.lobby.people.iter();
+        let away: Vec<&str> = people.filter(|p| p.busy).map(|p| p.name.as_str()).collect();
+        (!away.is_empty()).then(|| away.join(", "))
+    }
+
+    /// The places whose agents would be this player's if the mission began now.
+    pub fn hands_of(&self, name: &str, placed: [bool; 4]) -> [bool; 4] {
+        // (The hub's own player is the first: `Hub::begin`.)
+        let people = &self.client.lobby.people;
+        let hosts = people.iter().filter(|p| p.host);
+        let mut all = hosts.chain(people.iter().filter(|p| !p.host));
+        match all.position(|p| p.name == name) {
+            Some(n) => together::hands(placed, people.len(), n),
+            None => [false; 4],
+        }
+    }
+
+    /// Those agents in words, for the lobby.
+    fn agents(&self, name: &str) -> Option<String> {
+        let placed = self.placed.filter(|_| !self.client.lobby.on)?;
+        let hands = self.hands_of(name, placed);
+        let own: Vec<usize> = (0..4).filter(|&k| hands[k]).map(|k| k + 1).collect();
+        Some(match own[..] {
+            [] => "no agent yet".to_string(),
+            _ => list(&own),
+        })
+    }
+
     /// The lobby, once one is in. `colours` are the players', by their numbers.
     pub fn view(&self, colours: [u32; 8]) -> Option<View> {
         let now = &self.client.lobby;
@@ -201,7 +243,7 @@ impl Party {
             name: p.name.clone(),
             // (The number a match begun now would give.)
             colour: colours[p.playing.map_or(n, usize::from) & 7],
-            note: note(p, self.together()),
+            note: note(p, self.together(), self.agents(&p.name)),
             good: p.ready && p.here,
             me: p.name == me.name,
         });
@@ -234,6 +276,10 @@ impl Party {
         if !me.host {
             return match (me.ready, unchosen) {
                 (true, _) => format!("You are ready. {host} starts the game."),
+                (false, _) if self.placed.is_some() => match unchosen {
+                    true => format!("{host} is choosing a mission. Equip your agents meanwhile."),
+                    false => format!("Equip your agents, press Ready, and {host} starts."),
+                },
                 (false, true) => format!("{host} is choosing a mission. Press Ready."),
                 (false, false) => format!("Press Ready, and {host} starts the game."),
             };
@@ -243,10 +289,13 @@ impl Party {
             .filter(|p| !p.ready)
             .map(|p| p.name.as_str())
             .collect();
+        if let (false, Some(away)) = (unchosen, self.away()) {
+            return format!("Not back in the lobby yet: {away}.");
+        }
         match (others.count(), unchosen) {
             (0, true) => "Send a friend one of the addresses, and choose a mission.".into(),
             (0, false) => "Send your friends one of the addresses. Nobody is here yet.".into(),
-            (_, true) => "Choose a mission. The others wait here.".into(),
+            (_, true) => "Choose a mission. The others can equip their agents.".into(),
             _ if slow.is_empty() => "Everybody is ready: press Begin.".into(),
             _ => format!("Waiting for {} to press Ready.", slow.join(", ")),
         }
@@ -276,6 +325,9 @@ impl Party {
             (false, false) => vec![ready, (Act::Team, "Your team"), leave],
             (true, true) if lobby.mission == 0 => vec![(Act::Team, "Choose a mission"), stop],
             (true, true) => vec![begin, (Act::Team, "Another mission"), stop],
+            (true, false) if self.placed.is_some() && !lobby.on => {
+                vec![ready, (Act::Team, "Your agents"), leave]
+            }
             (true, false) => vec![ready, leave],
         }
     }
@@ -332,19 +384,22 @@ impl Drop for Party {
     }
 }
 
-fn note(p: &Someone, together: bool) -> String {
+fn note(p: &Someone, together: bool, agents: Option<String>) -> String {
     let stands = match p {
         p if !p.here => "connection gone",
         p if p.playing.is_some() && together => "in the mission",
         p if p.playing.is_some() => "in the match",
         p if p.host => "hosting",
+        p if p.busy => "getting ready",
         p if p.ready => "ready",
         _ => "not ready",
     };
-    match p.host || p.ping == 0 || !p.here {
-        true => stands.to_string(),
-        false => format!("{} ms  \u{00B7}  {stands}", p.ping),
-    }
+    let ping = (!p.host && p.ping != 0 && p.here).then(|| format!("{} ms", p.ping));
+    let all = [ping, agents, Some(stands.to_string())];
+    all.into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("  \u{00B7}  ")
 }
 
 fn told(why: &Why) -> String {

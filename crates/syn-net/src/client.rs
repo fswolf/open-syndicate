@@ -5,7 +5,9 @@
 use crate::address;
 use crate::hub::GRACE;
 use crate::message::{Begin, Copies, Down, Hello, Lobby, No, Someone, Up};
+use crate::patch::{mend, patch};
 use crate::{wire, PROTOCOL};
+use std::collections::VecDeque;
 use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::thread;
@@ -49,6 +51,14 @@ pub struct Game {
     pub astray: bool,
 }
 
+/// What another player has done to this one's campaign.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deals {
+    pub name: String,
+    pub number: u32,
+    pub deals: Vec<u8>,
+}
+
 enum Net {
     /// The connection is there, to be written to; or is not to be had.
     Up(TcpStream),
@@ -73,6 +83,17 @@ pub struct Client {
     last_heard: Instant,
     /// Since when the connection is gone, and when it is tried again.
     away: Option<(Instant, Option<Instant>)>,
+    /// The campaign that is played together, as its owner has it now (nothing: not known yet),
+    /// and how often it has been new.
+    pub campaign: Vec<u8>,
+    pub news: u32,
+    /// What this player has done to it that is not in it yet, with their numbers; and the last.
+    pending: Vec<(u32, Vec<u8>)>,
+    done: u32,
+    /// Its owner's: what the others have done, to be done and shared (`share`).
+    pub deals: VecDeque<Deals>,
+    /// Out of the lobby, as the hub was last told.
+    busy: bool,
     /// What the hub calls this player.
     name: String,
     /// Orders to send with the next look.
@@ -181,6 +202,12 @@ impl Client {
             stream: None,
             last_heard: Instant::now(),
             away: None,
+            campaign: Vec::new(),
+            news: 0,
+            pending: Vec::new(),
+            done: 0,
+            deals: VecDeque::new(),
+            busy: false,
             name: String::new(),
             orders: Vec::new(),
         }
@@ -207,9 +234,52 @@ impl Client {
     pub fn mission(&mut self, number: u16) {
         self.say(Up::Mission(number));
     }
-    /// The mission with the campaign it is of; 0 and nothing: none.
-    pub fn campaign(&mut self, mission: u16, campaign: Vec<u8>) {
-        self.say(Up::Campaign { mission, campaign });
+    /// Whether this player is out of the lobby: nothing begins until all are back.
+    pub fn busy(&mut self, busy: bool) {
+        if self.busy != busy {
+            self.busy = busy;
+            self.say(Up::Busy(busy));
+        }
+    }
+
+    /// This player's own campaign as it is now, for the others; `after` these doings of one of
+    /// them, if it is that.
+    pub fn share(&mut self, campaign: Vec<u8>, after: Option<&Deals>) {
+        let dealt = after.map(|d| (d.name.clone(), d.number));
+        match patch(&self.campaign, &campaign) {
+            Some(p) if p.is_empty() && dealt.is_none() => return,
+            Some(patch) => self.say(Up::Change { patch, dealt }),
+            None => {
+                self.say(Up::Campaign(campaign.clone()));
+                if dealt.is_some() {
+                    let patch = Vec::new();
+                    self.say(Up::Change { patch, dealt });
+                }
+            }
+        }
+        self.campaign = campaign;
+        self.news = self.news.wrapping_add(1);
+    }
+
+    /// Something done to another's campaign, for its owner to do.
+    pub fn deal(&mut self, deals: Vec<u8>) {
+        self.done = self.done.wrapping_add(1);
+        let number = self.done;
+        self.pending.push((number, deals.clone()));
+        self.say(Up::Deals { number, deals });
+    }
+
+    /// What this player has done that is not yet in `campaign`.
+    pub fn pending(&self) -> impl Iterator<Item = &[u8]> {
+        self.pending.iter().map(|p| p.1.as_slice())
+    }
+
+    /// What the owner has made of the campaign, this player's doings up to one of them with it.
+    fn anew(&mut self, dealt: u32) {
+        // (The numbers go round some day.)
+        self.pending
+            .retain(|p| (p.0.wrapping_sub(dealt) as i32) > 0);
+        self.news = self.news.wrapping_add(1);
     }
     pub fn begin(&mut self) {
         self.say(Up::Begin);
@@ -338,6 +408,11 @@ impl Client {
                 if let Some(company) = self.company.clone() {
                     self.say(Up::Company(Box::new(company)));
                 }
+                // (What was on its way is not said again.)
+                self.pending.clear();
+                if self.busy {
+                    self.say(Up::Busy(true));
+                }
                 // The match went on too long without.
                 if self.me().is_some_and(|p| p.playing.is_none()) {
                     self.game = None;
@@ -349,6 +424,25 @@ impl Client {
                 self.say = None;
             }
             Down::Lobby(l) => self.lobby = l,
+            Down::Campaign { campaign, dealt } => {
+                self.campaign = campaign;
+                self.anew(dealt);
+            }
+            // (It comes over TCP, after that which it changes.)
+            Down::Change { patch, dealt } => {
+                if mend(&mut self.campaign, &patch).is_ok() {
+                    self.anew(dealt);
+                }
+            }
+            Down::Deals {
+                name,
+                number,
+                deals,
+            } => self.deals.push_back(Deals {
+                name,
+                number,
+                deals,
+            }),
             Down::Begin(b) => {
                 self.orders.clear();
                 // The same one again: from its first turn, after which this

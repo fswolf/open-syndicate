@@ -32,7 +32,7 @@ pub fn pack(game: &Campaign) -> Vec<u8> {
     b
 }
 
-/// If it is no such thing, why.
+/// If it is no such thing, why. (The mission in it is 0 as long as none has been gone to.)
 pub fn unpack(edition: Edition, bytes: &[u8]) -> Result<Campaign, &'static str> {
     let len = record::len(edition);
     if bytes.len() != len + MORE {
@@ -53,7 +53,7 @@ pub fn unpack(edition: Edition, bytes: &[u8]) -> Result<Campaign, &'static str> 
     c.research.hour = b[34];
     let there = (game.picked as usize) < PLACES.len()
         && (c.here as usize) < PLACES.len()
-        && (1..=50).contains(&game.mission)
+        && game.mission <= 50
         && c.after.owner < 8;
     match there {
         true => Ok(game),
@@ -125,7 +125,7 @@ mod tests {
         assert!(read(&good[1..]).is_err() && read(&[]).is_err());
         assert!(unpack(Edition::Revolt, &good).is_err());
         let more = record::LEN;
-        for (at, v) in [(2, 50), (3, 77), (4, 0), (4, 51), (18, 8)] {
+        for (at, v) in [(2, 50), (3, 77), (4, 51), (18, 8)] {
             let mut bad = good.clone();
             bad[more + at] = v;
             assert!(read(&bad).is_err(), "{at}");
