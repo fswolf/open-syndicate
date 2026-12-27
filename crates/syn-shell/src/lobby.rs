@@ -1,12 +1,14 @@
-//! The overlay where a game for several is hosted or joined, and its players
-//! wait for each other. It looks as the options do and is, like them, not the
-//! original's: that asked for the number of players and then waited for as
-//! many (AR 0x2A800), and had only its own network to look on.
+//! The overlay for playing with others: whether to host or to join, what is
+//! hosted, where to join, and the lobby where the players wait for each other.
+//! It looks as the options do and is, like them, not the original's: that asked
+//! for the number of players and then waited for as many (AR 0x2A800), and had
+//! only its own network to look on.
 //!
 //! What there is to show is told it afresh each time (`View`); it knows of no
-//! connection itself. What is typed it keeps.
+//! connection itself. What is typed and chosen it keeps, and which page is up.
 
 use crate::options::{backdrop, colour, round_box, unit, R};
+use crate::settings::{Campaign, Choice};
 use crate::text::Font;
 
 /// Somebody in the lobby.
@@ -25,12 +27,17 @@ pub struct Row {
 /// What there is to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum View {
-    /// Nobody to play with yet. `busy`: an address is being tried.
-    Find { busy: bool },
+    /// Nobody to play with yet: the panel's own pages. `busy`: an address is being tried.
+    /// `both`: there are two games to choose from.
+    Find { busy: bool, both: bool },
     Lobby {
+        /// Whose it is, what is played, and what is to be done next.
+        title: String,
+        what: String,
+        next: String,
         rows: Vec<Row>,
-        /// What it is called, and which; and whether there are others to turn to here.
-        what: &'static str,
+        /// "Map" or "Mission", and which; and whether there are others to turn to here.
+        label: &'static str,
         mission: String,
         turns: bool,
         host: bool,
@@ -42,17 +49,36 @@ pub enum View {
     },
 }
 
+/// What the two ways of playing together are called.
+pub fn mode(together: bool) -> &'static str {
+    match together {
+        true => "Co-op campaign",
+        false => "Versus",
+    }
+}
+
+/// And the two games.
+pub fn game(revolt: bool) -> &'static str {
+    match revolt {
+        true => Campaign::Revolt.label(),
+        false => Campaign::Syndicate.label(),
+    }
+}
+
 /// What is to be done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
+    /// Host what is chosen (`Panel::revolt`, `Panel::together`).
     Host,
     Join,
     /// No longer that address.
     Cancel,
+    /// Out of the overlay, nobody having been found.
+    Close,
     /// Out of the overlay, with the connection kept: to the team's screen, or to choose the
     /// campaign's mission.
     Team,
-    /// Out of it all.
+    /// Out of the lobby.
     Leave,
     Ready,
     Begin,
@@ -60,6 +86,25 @@ pub enum Act {
     Turn(isize),
     /// One of the addresses, to be pasted elsewhere.
     Copy(usize),
+}
+
+/// The pages before there is a lobby.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Page {
+    /// Host, or join?
+    #[default]
+    Door,
+    Host,
+    Join,
+}
+
+/// What a press on something does: some of it is the panel's own matter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Press {
+    Act(Act),
+    Page(Page),
+    Revolt(bool),
+    Together(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,8 +132,23 @@ enum What {
     Middle(String, f32, u32),
     Field(Field),
     /// `true`: the one Enter would press.
-    Button(Act, String, bool),
+    Button(Press, String, bool),
+    /// One of a few to choose from, with what there is to know of it; `true`: it is chosen.
+    Card(Press, &'static str, &'static str, bool),
     Row(usize),
+}
+
+impl What {
+    /// Whether the keys come to it.
+    fn stops(&self) -> bool {
+        matches!(self, What::Field(_) | What::Button(..) | What::Card(..))
+    }
+    fn press(&self) -> Option<Press> {
+        match self {
+            What::Button(p, ..) | What::Card(p, ..) => Some(*p),
+            _ => None,
+        }
+    }
 }
 
 /// The longest name and address that can be typed.
@@ -98,15 +158,17 @@ const ADDRESS: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Panel {
     pub open: bool,
-    /// What is over everything.
-    pub title: &'static str,
+    pub page: Page,
+    /// What would be hosted: *American Revolt*; a campaign, not a match.
+    pub revolt: bool,
+    pub together: bool,
     pub name: String,
     pub address: String,
     /// What went wrong, or is going on: under everything.
     pub said: String,
     /// The field or button the keys are at, by its place among them.
     at: usize,
-    over: Option<Act>,
+    over: Option<Press>,
     /// Which of its faces was up last.
     face: Option<Face>,
 }
@@ -114,15 +176,81 @@ pub struct Panel {
 /// Its faces, as far as what can be pressed on them goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Face {
-    Find,
+    Page(Page),
     Host,
     Guest,
 }
 
+/// Things laid out from the top down.
+struct Sheet {
+    u: f32,
+    left: f32,
+    inner: f32,
+    y: f32,
+    all: Vec<(What, R)>,
+}
+
+/// Where what follows a name begins, as a part of the width.
+const TAB: f32 = 0.3;
+
+impl Sheet {
+    fn line(&self, h: f32) -> R {
+        R {
+            x: self.left,
+            y: self.y,
+            w: self.inner,
+            h: h * self.u,
+        }
+    }
+    /// What is right of a name.
+    fn control(&self, h: f32) -> R {
+        R {
+            x: self.left + self.inner * TAB,
+            w: self.inner * (1.0 - TAB),
+            ..self.line(h)
+        }
+    }
+    fn down(&mut self, by: f32) {
+        self.y += by * self.u;
+    }
+    fn words(&mut self, t: &str, px: f32, c: u32, h: f32) {
+        let at = self.line(h);
+        self.all.push((What::Words(t.to_string(), px, c), at));
+    }
+    fn field(&mut self, name: &str, f: Field) {
+        self.words(name, 14.0, colour::DIM, 36.0);
+        let at = self.control(36.0);
+        self.all.push((What::Field(f), at));
+    }
+    /// Some side by side in a place.
+    fn beside(&mut self, place: R, some: Vec<What>) {
+        let gap = 10.0 * self.u;
+        let n = some.len() as f32;
+        let w = (place.w - gap * (n - 1.0)) / n;
+        for (k, what) in some.into_iter().enumerate() {
+            let x = place.x + k as f32 * (w + gap);
+            self.all.push((what, R { x, w, ..place }));
+        }
+    }
+    fn buttons(&mut self, row: &[(Press, &str)]) {
+        let button = |(n, b): (usize, &(Press, &str))| What::Button(b.0, b.1.to_string(), n == 0);
+        let row = row.iter().enumerate().map(button).collect();
+        self.beside(self.line(36.0), row);
+        self.down(48.0);
+    }
+    fn card(&mut self, press: Press, name: &'static str, of_it: &'static str, chosen: bool) {
+        let at = self.line(CARD);
+        self.all.push((What::Card(press, name, of_it, chosen), at));
+        self.down(CARD + 8.0);
+    }
+}
+
+const CARD: f32 = 54.0;
+
 impl Panel {
-    pub fn with(title: &'static str, name: String, address: String) -> Panel {
+    pub fn with(name: String, address: String) -> Panel {
         Panel {
-            title,
+            together: true,
             name,
             address,
             ..Panel::default()
@@ -133,170 +261,160 @@ impl Panel {
         (self.open, self.at, self.over, self.face) = (true, 0, None, None);
     }
 
-    /// To be told what there is to show, whenever that may have changed: on a face just
-    /// turned to, the keys are at what one wants there first.
-    pub fn turned(&mut self, view: &View) {
-        let face = Some(match view {
-            View::Find { .. } => Face::Find,
+    fn face(&self, view: &View) -> Face {
+        match view {
+            View::Find { .. } => Face::Page(self.page),
             View::Lobby { host: true, .. } => Face::Host,
             View::Lobby { .. } => Face::Guest,
-        });
-        if std::mem::replace(&mut self.face, face) == face {
-            return;
+        }
+    }
+
+    /// To be told what there is to show, whenever that may have changed: on a face just
+    /// turned to, the keys are at what one wants there first. Whether it is one.
+    pub fn turned(&mut self, view: &View) -> bool {
+        let face = self.face(view);
+        if self.face.replace(face) == Some(face) {
+            return false;
         }
         let (_, all) = self.lay((1, 1), view);
         let first = |w: &&What| matches!(w, What::Button(_, _, true));
         self.at = match face {
-            Some(Face::Find) => 0,
+            // (Host's card; the address.)
+            Face::Page(Page::Door | Page::Join) => 0,
             _ => Panel::stops(&all).iter().position(first).unwrap_or(0),
         };
+        true
     }
+
+    fn door(&self, s: &mut Sheet) {
+        s.words(
+            "One of you hosts the game, the others join it.",
+            14.0,
+            colour::DIM,
+            20.0,
+        );
+        s.down(32.0);
+        s.card(
+            Press::Page(Page::Host),
+            "Host a game",
+            "You choose what is played, and your friends connect to you.",
+            false,
+        );
+        s.card(
+            Press::Page(Page::Join),
+            "Join a game",
+            "A friend is hosting and has sent you an address.",
+            false,
+        );
+        s.down(8.0);
+        s.field("Your name", Field::Name);
+        s.down(52.0);
+        // (Nothing here is more to be pressed than the cards.)
+        let back = What::Button(Press::Act(Act::Close), "Back".into(), false);
+        s.beside(s.line(36.0), vec![back]);
+        s.down(48.0);
+    }
+
+    fn hosting(&self, s: &mut Sheet, both: bool) {
+        s.words("Game", 14.0, colour::DIM, 36.0);
+        let place = s.control(36.0);
+        if both {
+            let one = |revolt: bool| {
+                let chosen = self.revolt == revolt;
+                What::Card(Press::Revolt(revolt), game(revolt), "", chosen)
+            };
+            s.beside(place, vec![one(false), one(true)]);
+        } else {
+            let name = game(self.revolt).to_string();
+            s.all.push((What::Words(name, 15.0, colour::TEXT), place));
+        }
+        s.down(50.0);
+        for (together, of_it) in [
+            (
+                true,
+                "2 to 4 players share one team and play your campaign's missions together.",
+            ),
+            (
+                false,
+                "2 to 8 players, each with a team of their own, fight each other.",
+            ),
+        ] {
+            let chosen = self.together == together;
+            s.card(Press::Together(together), mode(together), of_it, chosen);
+        }
+        s.down(10.0);
+        s.buttons(&[
+            (Press::Act(Act::Host), "Host"),
+            (Press::Page(Page::Door), "Back"),
+        ]);
+    }
+
+    fn joining(&self, s: &mut Sheet, busy: bool) {
+        s.words(
+            "Type or paste the address the host has sent you.",
+            14.0,
+            colour::DIM,
+            20.0,
+        );
+        s.down(32.0);
+        s.field("Address", Field::Address);
+        s.down(48.0);
+        s.words(
+            "The host has chosen the game and the mode: you get the same.",
+            13.0,
+            colour::DIM,
+            20.0,
+        );
+        s.down(34.0);
+        s.buttons(&[
+            match busy {
+                true => (Press::Act(Act::Cancel), "Stop trying"),
+                false => (Press::Act(Act::Join), "Join"),
+            },
+            (Press::Page(Page::Door), "Back"),
+        ]);
+    }
+
     /// Everything and where it is, from the top down.
     fn lay(&self, win: (usize, usize), view: &View) -> (R, Vec<(What, R)>) {
         let u = unit(win);
         let (width, pad) = (560.0 * u, 28.0 * u);
-        let inner = width - 2.0 * pad;
         let x0 = ((win.0 as f32 - width) / 2.0).round();
-        let left = x0 + pad;
-        let mut all: Vec<(What, R)> = Vec::new();
-        let mut y = pad;
-        let line = |y: f32, h: f32| R {
-            x: left,
-            y,
-            w: inner,
-            h: h * u,
+        let s = &mut Sheet {
+            u,
+            left: x0 + pad,
+            inner: width - 2.0 * pad,
+            y: pad,
+            all: Vec::new(),
         };
-        let words = |t: &str, px: f32, c: u32| What::Words(t.to_string(), px, c);
-        let button = |act, t: &str, first| What::Button(act, t.to_string(), first);
-        all.push((words(self.title, 24.0, colour::TEXT), line(y, 26.0)));
-        y += 44.0 * u;
-        let buttons = |y: f32, row: Vec<What>, all: &mut Vec<(What, R)>| {
-            let gap = 10.0 * u;
-            let n = row.len() as f32;
-            let w = (inner - gap * (n - 1.0)) / n;
-            for (k, b) in row.into_iter().enumerate() {
-                all.push((
-                    b,
-                    R {
-                        x: left + k as f32 * (w + gap),
-                        y,
-                        w,
-                        h: 36.0 * u,
-                    },
-                ));
-            }
+        let title = match (view, self.page) {
+            (View::Lobby { title, .. }, _) => title,
+            (_, Page::Door) => "Multiplayer",
+            (_, Page::Host) => "Host a game",
+            (_, Page::Join) => "Join a game",
         };
-        match view {
-            View::Find { busy } => {
-                let field = |name: &str, f, y: f32, all: &mut Vec<(What, R)>| {
-                    all.push((words(name, 14.0, colour::DIM), line(y, 36.0)));
-                    all.push((
-                        What::Field(f),
-                        R {
-                            x: left + inner * 0.3,
-                            w: inner * 0.7,
-                            ..line(y, 36.0)
-                        },
-                    ));
-                };
-                field("Your name", Field::Name, y, &mut all);
-                y += 56.0 * u;
-                all.push((
-                    words(
-                        "Host, and give the others the address you are shown:",
-                        14.0,
-                        colour::DIM,
-                    ),
-                    line(y, 20.0),
-                ));
-                y += 26.0 * u;
-                buttons(y, vec![button(Act::Host, "Host a game", false)], &mut all);
-                y += 56.0 * u;
-                field("Or an address", Field::Address, y, &mut all);
-                y += 46.0 * u;
-                let join = match busy {
-                    true => button(Act::Cancel, "Stop trying", true),
-                    false => button(Act::Join, "Join", true),
-                };
-                buttons(y, vec![join, button(Act::Leave, "Back", false)], &mut all);
-                y += 48.0 * u;
-            }
-            View::Lobby {
-                rows,
-                what,
-                mission,
-                turns,
-                buttons: row,
-                addresses,
-                ..
-            } => {
-                for n in 0..rows.len() {
-                    all.push((What::Row(n), line(y, 28.0)));
-                    y += 30.0 * u;
-                }
-                y += 14.0 * u;
-                all.push((words(what, 14.0, colour::DIM), line(y, 30.0)));
-                let control = R {
-                    x: left + inner * 0.3,
-                    w: inner * 0.7,
-                    ..line(y, 30.0)
-                };
-                all.push((What::Middle(mission.clone(), 15.0, colour::TEXT), control));
-                if *turns {
-                    let side = 34.0 * u;
-                    let at = |x| R {
-                        x,
-                        w: side,
-                        ..control
-                    };
-                    all.push((button(Act::Turn(-1), "\u{2039}", false), at(control.x)));
-                    let last = control.x + control.w - side;
-                    all.push((button(Act::Turn(1), "\u{203A}", false), at(last)));
-                }
-                y += 44.0 * u;
-                for (n, (address, what)) in addresses.iter().enumerate() {
-                    let place = line(y, 26.0);
-                    all.push((words(what, 13.0, colour::DIM), place));
-                    all.push((
-                        What::Words(address.clone(), 14.0, colour::TEXT),
-                        R {
-                            x: left + inner * 0.3,
-                            ..place
-                        },
-                    ));
-                    if !address.contains(' ') {
-                        all.push((
-                            button(Act::Copy(n), "Copy", false),
-                            R {
-                                x: left + inner - 64.0 * u,
-                                w: 64.0 * u,
-                                ..place
-                            },
-                        ));
-                    }
-                    y += 32.0 * u;
-                }
-                y += 10.0 * u;
-                let row = row.iter().enumerate();
-                let row = row.map(|(n, (act, t))| button(*act, t, n == 0));
-                buttons(y, row.collect(), &mut all);
-                y += 48.0 * u;
-            }
+        s.words(title, 24.0, colour::TEXT, 26.0);
+        s.down(40.0);
+        match (view, self.page) {
+            (View::Find { .. }, Page::Door) => self.door(s),
+            (View::Find { both, .. }, Page::Host) => self.hosting(s, *both),
+            (View::Find { busy, .. }, Page::Join) => self.joining(s, *busy),
+            (View::Lobby { .. }, _) => lay_lobby(s, view),
         }
-        let stays =
-            matches!(view, View::Lobby { buttons, .. } if buttons.iter().all(|b| b.0 != Act::Team));
-        let said = match self.said.is_empty() {
-            true if stays => "Tab next  \u{00B7}  Enter take".to_string(),
-            true => "Esc back  \u{00B7}  Tab next  \u{00B7}  Enter take".to_string(),
-            false => self.said.clone(),
+        let lobby = matches!(view, View::Lobby { .. });
+        let (said, c) = match self.said.is_empty() {
+            true if lobby => ("Tab next  \u{00B7}  Enter take", colour::DIM),
+            true => (
+                "Esc back  \u{00B7}  Tab next  \u{00B7}  Enter take",
+                colour::DIM,
+            ),
+            false => (self.said.as_str(), WARN),
         };
-        let c = match self.said.is_empty() {
-            true => colour::DIM,
-            false => WARN,
-        };
-        all.push((What::Words(said, 13.0, c), line(y, 20.0)));
-        y += 20.0 * u + pad * 0.7;
+        s.words(said, 13.0, c, 20.0);
+        s.down(20.0);
+        let y = s.y + pad * 0.7;
         let top = ((win.1 as f32 - y) / 2.0).round().max(0.0);
+        let mut all = std::mem::take(&mut s.all);
         for (_, r) in &mut all {
             r.y += top;
         }
@@ -311,8 +429,7 @@ impl Panel {
 
     /// The fields and the buttons, in the order the keys go through them.
     fn stops(all: &[(What, R)]) -> Vec<&What> {
-        let stop = |w: &&What| matches!(w, What::Field(_) | What::Button(..));
-        all.iter().map(|a| &a.0).filter(stop).collect()
+        all.iter().map(|a| &a.0).filter(|w| w.stops()).collect()
     }
 
     fn text(&mut self, f: Field) -> (&mut String, usize) {
@@ -331,13 +448,13 @@ impl Panel {
         }
     }
 
-    /// Letters typed, or pasted. (Into the address if no field has the keys, for a
+    /// Letters typed, or pasted. (Into the address wherever the keys are on its page, for a
     /// paste.)
     pub fn typed(&mut self, letters: &str, pasted: bool, view: &View) {
-        let find = matches!(view, View::Find { .. });
+        let joining = matches!(view, View::Find { .. }) && self.page == Page::Join;
         let field = self
             .field(view)
-            .or((pasted && find).then_some(Field::Address));
+            .or((pasted && joining).then_some(Field::Address));
         let Some(f) = field else { return };
         let (text, most) = self.text(f);
         for c in letters.trim_matches(['\r', '\n']).chars() {
@@ -351,42 +468,50 @@ impl Panel {
         }
     }
 
+    /// What the panel does itself is done; the rest is given on.
+    fn pressed(&mut self, press: Press) -> Option<Act> {
+        match press {
+            Press::Act(act) => return Some(act),
+            Press::Page(page) => {
+                // (Whoever turns away from an address being tried is done with it.)
+                let away = self.page == Page::Join;
+                (self.page, self.over) = (page, None);
+                self.said.clear();
+                return away.then_some(Act::Cancel);
+            }
+            Press::Revolt(revolt) => self.revolt = revolt,
+            Press::Together(together) => self.together = together,
+        }
+        None
+    }
+
     pub fn key(&mut self, key: Key, view: &View) -> Option<Act> {
         let (_, all) = self.lay((1, 1), view);
         let stops = Panel::stops(&all);
         let n = stops.len().max(1);
         self.at = self.at.min(n - 1);
-        let here = stops.get(self.at);
-        let first = || {
-            stops.iter().find_map(|s| match s {
-                What::Button(act, _, true) => Some(*act),
-                _ => None,
-            })
-        };
+        let turns = matches!(view, View::Lobby { turns: true, .. });
         match key {
-            Key::Next => self.at = (self.at + 1) % n,
-            Key::Before => self.at = (self.at + n - 1) % n,
-            Key::Left | Key::Right => {
-                if let View::Lobby { turns: true, .. } = view {
-                    return Some(Act::Turn(if key == Key::Left { -1 } else { 1 }));
-                }
-            }
+            Key::Left if turns => return Some(Act::Turn(-1)),
+            Key::Right if turns => return Some(Act::Turn(1)),
+            Key::Next | Key::Right => self.at = (self.at + 1) % n,
+            Key::Before | Key::Left => self.at = (self.at + n - 1) % n,
             Key::Take => {
-                return match here {
-                    Some(What::Button(act, ..)) => Some(*act),
-                    // With an address typed it is joined.
-                    _ if self.address.is_empty() => None,
-                    _ => first(),
-                };
+                let here = stops.get(self.at).and_then(|w| w.press());
+                let first = stops.iter().find_map(|w| match w {
+                    What::Button(press, _, true) => Some(*press),
+                    _ => None,
+                });
+                // (In a field Enter is the page's first button.)
+                return self.pressed(here.or(first)?);
             }
             Key::Back => {
-                return match view {
-                    View::Find { busy: true } => Some(Act::Cancel),
-                    View::Find { busy: false } => Some(Act::Leave),
-                    // (Who has nowhere to go but away has to say so.)
-                    View::Lobby { buttons, .. } => {
-                        buttons.iter().map(|b| b.0).find(|a| *a == Act::Team)
-                    }
+                return match (view, self.page) {
+                    (View::Find { busy: true, .. }, _) => Some(Act::Cancel),
+                    (View::Find { .. }, Page::Door) => Some(Act::Close),
+                    (View::Find { .. }, _) => self.pressed(Press::Page(Page::Door)),
+                    // (Who wants to go from the others has to say so.)
+                    (View::Lobby { .. }, _) => None,
                 };
             }
             Key::Rub => {
@@ -400,22 +525,16 @@ impl Panel {
 
     pub fn press(&mut self, at: (f32, f32), win: (usize, usize), view: &View) -> Option<Act> {
         let (_, all) = self.lay(win, view);
-        let stop = |w: &What| matches!(w, What::Field(_) | What::Button(..));
-        let mut stops = all.iter().filter(|a| stop(&a.0)).enumerate();
+        let mut stops = all.iter().filter(|a| a.0.stops()).enumerate();
         let (n, (what, _)) = stops.find(|(_, a)| a.1.has(at))?;
         self.at = n;
-        match what {
-            What::Button(act, ..) => Some(*act),
-            _ => None,
-        }
+        self.pressed(what.press()?)
     }
 
     pub fn moved(&mut self, at: (f32, f32), win: (usize, usize), view: &View) {
         let (_, all) = self.lay(win, view);
-        self.over = all.iter().find_map(|(what, r)| match what {
-            What::Button(act, ..) if r.has(at) => Some(*act),
-            _ => None,
-        });
+        let under = all.iter().find(|(what, r)| what.stops() && r.has(at));
+        self.over = under.and_then(|(what, _)| what.press());
     }
 
     pub fn draw(&self, buf: &mut [u32], win: (usize, usize), view: &View, font: &Font) {
@@ -432,8 +551,8 @@ impl Panel {
         let mut stop = 0;
         for (what, r) in &all {
             let mid = r.mid().1;
-            let here = stop == self.at;
-            stop += matches!(what, What::Field(_) | What::Button(..)) as usize;
+            let here = what.stops() && stop == self.at;
+            stop += what.stops() as usize;
             let around = |buf: &mut [u32], c: u32| {
                 round_box(buf, w, r.wider(1.5 * u), 9.0 * u, c);
             };
@@ -484,7 +603,7 @@ impl Panel {
                     }
                     let lit = self.over == Some(*act);
                     let c = match (first, lit) {
-                        (true, false) => 0x23618C,
+                        (true, false) => FIRST,
                         (true, true) => 0x2C78AC,
                         (false, true) => colour::TRACK,
                         (false, false) => colour::EDGE,
@@ -492,6 +611,32 @@ impl Panel {
                     round_box(buf, w, *r, 8.0 * u, c);
                     let x = r.mid().0 - font.width(t, 14.0 * u) / 2.0;
                     words(buf, x, mid, 14.0, colour::TEXT, t);
+                }
+                What::Card(press, name, of_it, chosen) => {
+                    // (Of those to choose from the one that is has the colour of what Enter
+                    // would press.)
+                    let lit = self.over == Some(*press);
+                    let edge = match (here, chosen) {
+                        (true, _) => colour::ACCENT,
+                        (_, true) => FIRST,
+                        _ => colour::EDGE,
+                    };
+                    round_box(buf, w, r.wider(1.5 * u), 9.0 * u, edge);
+                    let c = match (chosen, lit) {
+                        (true, _) => CHOSEN,
+                        (_, true) => colour::TRACK,
+                        _ => colour::LINE,
+                    };
+                    round_box(buf, w, *r, 8.0 * u, c);
+                    if of_it.is_empty() {
+                        let x = r.mid().0 - font.width(name, 14.0 * u) / 2.0;
+                        words(buf, x, mid, 14.0, colour::TEXT, name);
+                        continue;
+                    }
+                    let x = r.x + 16.0 * u;
+                    words(buf, x, r.y + 18.0 * u, 15.0, colour::TEXT, name);
+                    let t = fitted(font, of_it, 12.5 * u, r.w - 32.0 * u);
+                    words(buf, x, r.y + 37.0 * u, 12.5, colour::DIM, &t);
                 }
                 What::Row(n) => {
                     let View::Lobby { rows, .. } = view else {
@@ -518,8 +663,68 @@ impl Panel {
     }
 }
 
+/// What Enter would press, and what is chosen.
+const FIRST: u32 = 0x23618C;
+const CHOSEN: u32 = 0x1B3A52;
 const GOOD: u32 = 0x7BD88F;
 const WARN: u32 = 0xFFC46B;
+
+/// The lobby's own part, under its title.
+fn lay_lobby(s: &mut Sheet, view: &View) {
+    let View::Lobby {
+        what,
+        next,
+        rows,
+        label,
+        mission,
+        turns,
+        buttons,
+        addresses,
+        ..
+    } = view
+    else {
+        return;
+    };
+    s.words(what, 14.0, colour::DIM, 18.0);
+    s.down(28.0);
+    s.words(next, 14.0, GOOD, 18.0);
+    s.down(28.0);
+    for n in 0..rows.len() {
+        let at = s.line(26.0);
+        s.all.push((What::Row(n), at));
+        s.down(28.0);
+    }
+    s.down(10.0);
+    s.words(label, 14.0, colour::DIM, 30.0);
+    let control = s.control(30.0);
+    let mission = What::Middle(mission.clone(), 15.0, colour::TEXT);
+    s.all.push((mission, control));
+    if *turns {
+        let w = 34.0 * s.u;
+        let last = control.x + control.w - w;
+        for (by, sign, x) in [(-1, "\u{2039}", control.x), (1, "\u{203A}", last)] {
+            let turn = What::Button(Press::Act(Act::Turn(by)), sign.to_string(), false);
+            s.all.push((turn, R { x, w, ..control }));
+        }
+    }
+    s.down(40.0);
+    for (n, (address, what)) in addresses.iter().enumerate() {
+        s.words(what, 13.0, colour::DIM, 26.0);
+        let place = s.control(26.0);
+        let words = What::Words(address.clone(), 14.0, colour::TEXT);
+        s.all.push((words, place));
+        if !address.contains(' ') {
+            let w = 64.0 * s.u;
+            let copy = What::Button(Press::Act(Act::Copy(n)), "Copy".into(), false);
+            let x = place.x + place.w - w;
+            s.all.push((copy, R { x, w, ..place }));
+        }
+        s.down(30.0);
+    }
+    s.down(8.0);
+    let row: Vec<_> = buttons.iter().map(|&(a, t)| (Press::Act(a), t)).collect();
+    s.buttons(&row);
+}
 
 /// Words cut to a width, with dots for the rest.
 fn fitted(font: &Font, t: &str, px: f32, room: f32) -> String {
@@ -554,143 +759,5 @@ pub fn banner(buf: &mut [u32], win: (usize, usize), font: &Font, words: &str) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const WIN: (usize, usize) = (960, 600);
-    const FIND: View = View::Find { busy: false };
-
-    fn lobby(host: bool) -> View {
-        let row = |name: &str| Row {
-            name: name.into(),
-            colour: 0xFF0000,
-            note: "ready".into(),
-            good: true,
-            me: host,
-        };
-        View::Lobby {
-            rows: vec![row("Ann"), row("Bob")],
-            what: "Map",
-            mission: "Level 1".into(),
-            turns: host,
-            host,
-            buttons: vec![
-                match host {
-                    true => (Act::Begin, "Begin"),
-                    false => (Act::Ready, "Ready"),
-                },
-                (Act::Team, "Your team"),
-                (Act::Leave, "Leave"),
-            ],
-            addresses: match host {
-                true => vec![("192.168.1.2".into(), "On your network".into())],
-                false => Vec::new(),
-            },
-        }
-    }
-
-    /// The middle of the button for an act.
-    fn at(p: &Panel, view: &View, act: Act) -> (f32, f32) {
-        let (_, all) = p.lay(WIN, view);
-        let is = |a: &&(What, R)| matches!(&a.0, What::Button(b, ..) if *b == act);
-        all.iter().find(is).expect("it is there").1.mid()
-    }
-
-    #[test]
-    fn a_name_and_an_address_are_typed() {
-        let mut p = Panel::default();
-        p.show();
-        p.typed("Ann", false, &FIND);
-        assert_eq!(p.key(Key::Take, &FIND), None);
-        p.key(Key::Rub, &FIND);
-        // Name, Host, the address.
-        p.key(Key::Next, &FIND);
-        p.typed("x", false, &FIND);
-        p.key(Key::Next, &FIND);
-        p.typed("10.0.0.7 \n", false, &FIND);
-        assert_eq!((&p.name[..], &p.address[..]), ("An", "10.0.0.7"));
-        assert_eq!(p.key(Key::Take, &FIND), Some(Act::Join));
-        p.typed(&"9".repeat(99), false, &FIND);
-        assert_eq!(p.address.len(), ADDRESS);
-        // A paste finds the address by itself.
-        let mut p = Panel::default();
-        p.show();
-        p.key(Key::Next, &FIND);
-        p.typed("house.example\r\n", true, &FIND);
-        assert_eq!(p.address, "house.example");
-    }
-
-    #[test]
-    fn the_buttons_do_what_they_say() {
-        let mut p = Panel::default();
-        p.show();
-        for (view, act) in [
-            (FIND, Act::Host),
-            (FIND, Act::Join),
-            (FIND, Act::Leave),
-            (View::Find { busy: true }, Act::Cancel),
-            (lobby(true), Act::Begin),
-            (lobby(true), Act::Turn(1)),
-            (lobby(true), Act::Copy(0)),
-            (lobby(false), Act::Ready),
-            (lobby(false), Act::Team),
-        ] {
-            assert_eq!(p.press(at(&p, &view, act), WIN, &view), Some(act));
-        }
-        assert_eq!(p.press((1.0, 1.0), WIN, &FIND), None);
-        // Who does not host chooses no map.
-        assert_eq!(p.key(Key::Right, &lobby(false)), None);
-        assert_eq!(p.key(Key::Right, &lobby(true)), Some(Act::Turn(1)));
-        assert_eq!(p.key(Key::Back, &lobby(true)), Some(Act::Team));
-        assert_eq!(p.key(Key::Back, &FIND), Some(Act::Leave));
-        // A guest at another's campaign has no team to go to: Escape is no slip out of it.
-        let mut guest = lobby(false);
-        if let View::Lobby { buttons, .. } = &mut guest {
-            buttons.remove(1);
-        }
-        assert_eq!(p.key(Key::Back, &guest), None);
-        assert_eq!(
-            p.press(at(&p, &guest, Act::Leave), WIN, &guest),
-            Some(Act::Leave)
-        );
-    }
-
-    #[test]
-    fn a_new_face_has_the_keys_at_its_first_button() {
-        let mut p = Panel::default();
-        p.show();
-        p.turned(&FIND);
-        p.key(Key::Next, &FIND);
-        assert_eq!(p.key(Key::Take, &FIND), Some(Act::Host));
-        p.turned(&lobby(true));
-        assert_eq!(p.key(Key::Take, &lobby(true)), Some(Act::Begin));
-        p.key(Key::Next, &lobby(true));
-        // Somebody more is the same face.
-        p.turned(&lobby(true));
-        assert_eq!(p.key(Key::Take, &lobby(true)), Some(Act::Team));
-        p.turned(&lobby(false));
-        assert_eq!(p.key(Key::Take, &lobby(false)), Some(Act::Ready));
-    }
-
-    #[test]
-    fn it_is_drawn_whatever_the_window() {
-        let font = Font::new();
-        let mut p = Panel::default();
-        p.show();
-        p.said = "There is no answer from a very long address indeed. ".repeat(4);
-        let mut full = lobby(true);
-        if let View::Lobby { rows, .. } = &mut full {
-            rows.extend(vec![rows[0].clone(); 6]);
-        }
-        for win in [(960, 600), (1, 1), (300, 200), (2560, 1440)] {
-            for view in [&FIND, &full] {
-                let mut buf = vec![0x808080; win.0 * win.1];
-                p.draw(&mut buf, win, view, &font);
-                banner(&mut buf, win, &font, "Bob has left.");
-            }
-        }
-        // All eight fit into the smallest window it is meant for.
-        let (panel, _) = p.lay((960, 600), &full);
-        assert!(panel.h <= 600.0, "{}", panel.h);
-    }
-}
+#[path = "lobby_tests.rs"]
+mod tests;

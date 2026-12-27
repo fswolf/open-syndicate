@@ -110,14 +110,6 @@ fn name(screen: Screen) -> &'static str {
     }
 }
 
-/// The game that is chosen, as the settings have it.
-fn chosen(s: &Settings) -> Edition {
-    match s.campaign {
-        settings::Campaign::Syndicate => Edition::Syndicate,
-        settings::Campaign::Revolt => Edition::Revolt,
-    }
-}
-
 /// The language the settings have.
 fn spoken(s: &Settings) -> Language {
     match s.language {
@@ -145,11 +137,13 @@ fn setup(files: &Files, language: Language, sound: bool) -> Setup {
 }
 
 pub struct Game {
+    /// The files of the game that is on.
     files: Rc<Files>,
-    /// The screen one of two games is chosen on, while it is up; all else then waits.
-    start: Option<Start>,
-    /// *American Revolt*'s files, until a game is chosen, if they are there.
+    /// Those of either: *American Revolt*'s if they are there.
+    syndicate: Rc<Files>,
     revolt: Option<Rc<Files>>,
+    /// The screen the program begins with, while it is up; all else then waits.
+    start: Option<Start>,
     menu: Menu,
     /// The film before the title, while it plays; all else then waits.
     intro: Option<Show>,
@@ -164,9 +158,9 @@ pub struct Game {
     colours: Palette,
     /// Playing with others.
     network: Option<Box<network::Net>>,
-    /// The first game's company for that, which no saved game has a place for:
-    /// kept as long as the program runs.
-    company: Option<syn_menu::Network>,
+    /// Either game's company for matches, as long as the program runs. (With a campaign of
+    /// *American Revolt* on it is in that.)
+    companies: [Option<syn_menu::Network>; 2],
     pub audio: Option<Audio>,
     pub settings: Settings,
     began: Instant,
@@ -234,6 +228,7 @@ impl Game {
             Menu::new(setup, Entry::Title, Campaign::start()).context("the screens' sprites")?;
         let mut game = Game {
             start: None,
+            syndicate: files.clone(),
             revolt,
             colours: files.palette(1).context("a mission's colours")?,
             files,
@@ -243,7 +238,7 @@ impl Game {
             loading: false,
             way_in: Entry::Title,
             network: None,
-            company: None,
+            companies: [None, None],
             audio,
             settings,
             began: Instant::now(),
@@ -421,7 +416,7 @@ impl Game {
         }
         self.ticks = clock.ticks;
         if self.start.is_some() {
-            return self.start_turn();
+            return self.start_turn() | self.network_turn(clock);
         }
         let settled = self.settle_leaving();
         if self.leaving.is_some() && !self.networked() {
@@ -432,7 +427,7 @@ impl Game {
             self.notice = Some(format!("The language does not change: {why}."));
         }
         self.come_up();
-        (self.menu.round, self.menu.held) = (self.round(), self.held_up());
+        (self.menu.round, self.menu.held) = (self.round(), self.lobby().is_some());
         let told = self.network_turn(clock);
         let drawn = if self.intro.is_some() {
             self.intro_turn(clock)
@@ -525,7 +520,6 @@ impl Game {
         match step.leave {
             Some(Leave::Network) => self.enter_network(),
             Some(Leave::Lobby) => self.open_lobby(),
-            Some(Leave::Alone) => self.leave_network(),
             _ => {}
         }
         if step.show {
@@ -698,6 +692,9 @@ impl Game {
         }
         if down && byte == ESCAPE && self.may_ask() {
             return self.ask_leaving();
+        }
+        if down && byte == ESCAPE && self.escape_to_lobby() {
+            return;
         }
         self.press_key(byte, down);
     }

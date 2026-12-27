@@ -1,7 +1,7 @@
 //! A campaign played by several over real connections on this machine. Skip without
 //! game data.
 
-use super::super::network::tests::{game, join, meet, people, said, until, world};
+use super::super::network::tests::{alone, join, meet, people, said, seek, seeking, until, world};
 use super::*;
 use syn_engine::ending::bit;
 use syn_shell::lobby::{Key, View};
@@ -11,20 +11,24 @@ const ESCAPE: u8 = 0x01;
 const ENTER: u8 = 0x1C;
 const SPACE: u8 = 0x39;
 
-fn seeking(name: &str) -> Option<Box<Game>> {
-    let mut g = game()?;
-    assert!(g.open_together());
-    let n = g.network.as_mut().unwrap();
-    (n.closed, n.panel.name) = (true, name.to_string());
-    Some(g)
+/// Ann hosts from the start's screen. Bob joins from a campaign of his own: of the other game,
+/// where there is one.
+fn two() -> Option<(Box<Game>, Box<Game>)> {
+    let mut a = seeking("Ann")?;
+    let mut b = alone(Edition::Revolt).or_else(|| alone(Edition::Syndicate))?;
+    (b.menu.game.calendar.money, b.menu.game.calendar.day) = (77, 200);
+    seek(&mut b, "Bob");
+    meet(&mut a, &mut b, Edition::Syndicate, true);
+    Some((a, b))
 }
 
-fn two() -> Option<(Box<Game>, Box<Game>)> {
-    let (mut a, mut b) = (seeking("Ann")?, seeking("Bob")?);
-    // Bob has a campaign of his own.
-    (b.menu.game.calendar.money, b.menu.game.calendar.day) = (77, 200);
-    meet(&mut a, &mut b);
-    Some((a, b))
+/// Bob's own campaign is on again.
+fn own(g: &Game) -> bool {
+    let c = &g.menu.game.calendar;
+    let edition = g
+        .files_of(Edition::Revolt)
+        .map_or(Edition::Syndicate, |f| f.edition);
+    g.files.edition == edition && g.menu.game.edition() == edition && (c.money, c.day) == (77, 200)
 }
 
 fn open(g: &Game) -> bool {
@@ -118,7 +122,7 @@ fn line(g: &Game) -> &str {
 fn a_mission_is_chosen_won_and_the_campaign_goes_on() {
     let Some((mut a, mut b)) = two() else { return };
     assert_eq!(mission(&a), "Not chosen yet");
-    assert_eq!(mission(&b), "The host is choosing one");
+    assert_eq!(mission(&b), "Not chosen yet");
     let money = a.menu.game.calendar.money;
     choose(&mut a, &mut [&mut b]);
     begin(&mut a, &mut b);
@@ -179,10 +183,8 @@ fn a_mission_is_chosen_won_and_the_campaign_goes_on() {
     until(&mut [&mut a, &mut b], "the ways on", |g| {
         g[0].menu.screen() == Screen::Map && people(g[1]) == 2
     });
-    let own = &b.menu.game.calendar;
-    assert_eq!((own.money, own.day), (77, 200));
-    assert_ne!(own.territories[9].owner, 0);
-    assert_eq!(mission(&b), "The host is choosing one");
+    assert_ne!(b.menu.game.calendar.territories[9].owner, 0);
+    assert_eq!(mission(&b), "Not chosen yet");
     // And another one, which Bob leaves alone: his agents are Ann's.
     choose(&mut a, &mut [&mut b]);
     begin(&mut a, &mut b);
@@ -193,13 +195,41 @@ fn a_mission_is_chosen_won_and_the_campaign_goes_on() {
     until(&mut [&mut a, &mut b], "the word of it", |g| {
         line(g[0]) == "Bob has left. You have agents 1, 2, 3 and 4."
     });
-    assert_eq!(b.menu.game.calendar.money, 77);
     // Ann leaves too: nothing is won or lost.
     leave(&mut a);
     until(&mut [&mut a, &mut b], "Ann out", |g| {
         g[0].mission.is_none() && g[0].menu.screen() == Screen::Debrief
     });
     assert_eq!(a.menu.game.outcome, bit::LEFT);
+    // Bob has enough of it, and has his own campaign again.
+    b.act(Act::Leave);
+    assert!(own(&b) && open(&b) && !b.choosing());
+    b.act(Act::Close);
+    assert!(own(&b) && !b.networked());
+}
+
+/// From the lobby to the campaign's main menu, and back with nothing chosen.
+#[test]
+fn the_host_goes_to_the_campaign_and_back() {
+    let Some((mut a, mut b)) = two() else { return };
+    assert!(a.choosing());
+    a.act(Act::Team);
+    assert!(!a.choosing() && !open(&a));
+    until(&mut [&mut a, &mut b], "the menu", |g| {
+        g[0].menu.screen() == Screen::MainMenu && g[0].menu.pointer().is_some()
+    });
+    // (Once it has been said that Bob has joined.)
+    until(&mut [&mut a, &mut b], "what for", |g| {
+        line(g[0]).starts_with("Co-op: load or begin a campaign")
+    });
+    tap(&mut a, ESCAPE);
+    assert!(open(&a) && people(&a) == 2);
+    // Alone Escape is nothing there.
+    a.act(Act::Leave);
+    a.act(Act::Close);
+    until(&mut [&mut a], "it alone", |g| g[0].round() == Round::Alone);
+    tap(&mut a, ESCAPE);
+    assert!(!a.networked() && a.menu.screen() == Screen::MainMenu);
 }
 
 /// The mission goes on under the question; and what is decided meanwhile needs none.
@@ -245,7 +275,7 @@ fn the_host_thinks_again_and_leaves() {
     // Back to the team: nothing is chosen any more, and it can be again.
     a.act(Act::Team);
     until(&mut [&mut a, &mut b], "it taken back", |g| {
-        mission(g[1]) == "The host is choosing one"
+        mission(g[1]) == "Not chosen yet"
     });
     let count = a.menu.game.calendar.count;
     assert!(count >= before / 3 * 3 && count < before + 400, "{count}");
@@ -259,13 +289,16 @@ fn the_host_thinks_again_and_leaves() {
     until(&mut [&mut a, &mut b], "it closed", |g| {
         said(g[1]) == "The host has closed the game."
     });
-    assert!(open(&b) && b.menu.game.calendar.money == 77);
+    assert!(open(&b) && own(&b));
+    // The campaign goes on, played alone.
     assert_eq!(a.round(), Round::Alone);
+    a.act(Act::Close);
     until(&mut [&mut a], "the team", |g| {
         g[0].menu.screen() == Screen::Team
     });
+    assert!(!a.choosing() && a.menu.game.mission == 1);
     // Out of it altogether.
-    b.act(Act::Leave);
+    b.act(Act::Close);
     assert!(!b.networked());
 }
 
@@ -276,10 +309,11 @@ fn the_hosts_program_ends_in_a_mission() {
     begin(&mut a, &mut b);
     assert_eq!(b.round(), Round::Guest);
     drop(a);
-    until(&mut [&mut b], "the end", |g| g[0].mission.is_none());
+    until(&mut [&mut b], "the end", |g| {
+        g[0].mission.is_none() && own(g[0])
+    });
     assert!(open(&b));
     assert_eq!(said(&b), "The host has closed the game.");
-    assert_eq!(b.menu.game.calendar.money, 77);
     assert_eq!(b.round(), Round::Alone);
 }
 
@@ -315,17 +349,4 @@ fn four_play_and_a_fifth_finds_no_place() {
         let p = g.network.as_ref().unwrap().party.as_ref().unwrap();
         assert!(!p.client.game.as_ref().unwrap().astray);
     }
-}
-
-/// Who comes by the wrong of the two ways is told of the right one.
-#[test]
-fn a_match_and_a_campaign_are_not_the_same() {
-    let Some(mut a) = seeking("Ann") else { return };
-    let mut b = super::super::network::tests::seeking("Bob").unwrap();
-    a.act(Act::Host);
-    until(&mut [&mut a], "hosting", |g| people(g[0]) == 1);
-    join(&a, &mut b);
-    until(&mut [&mut a, &mut b], "no", |g| {
-        said(g[1]).starts_with("They play a campaign together")
-    });
 }

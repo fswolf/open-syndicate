@@ -1,6 +1,6 @@
-//! What comes before the game: where both are there, the screen on which one of them is chosen
-//! (`syn_shell::start`), as SYND.EXE has it before it starts either's MAIN.EXE. The game that is
-//! chosen is the one that is on until the program ends, as there.
+//! What comes before the game: the screen on which one of the two is chosen, or the others to
+//! play with are gone to (`syn_shell::start`), as SYND.EXE has it before it starts either's
+//! MAIN.EXE. The game that is chosen is the one that is on until the program ends, as there.
 
 use super::*;
 use syn_formats::find;
@@ -11,13 +11,18 @@ use syn_shell::{
 };
 
 impl Game {
-    /// The screen to choose on put up, or, with nothing to choose, the game begun.
-    pub(super) fn begin(&mut self) {
-        if self.revolt.is_none() {
-            return self.play(Edition::Syndicate);
+    /// The files of a game, if they are there.
+    pub(super) fn files_of(&self, edition: Edition) -> Option<Rc<Files>> {
+        match edition {
+            Edition::Syndicate => Some(self.syndicate.clone()),
+            Edition::Revolt => self.revolt.clone(),
         }
-        let front = find::front(&self.files.dir);
-        self.start = Some(Start::new(front.as_deref()));
+    }
+
+    /// The screen to choose on put up.
+    pub(super) fn begin(&mut self) {
+        let front = find::front(&self.syndicate.dir);
+        self.start = Some(Start::new(front.as_deref(), self.revolt.is_some()));
         self.paint();
     }
 
@@ -29,13 +34,12 @@ impl Game {
     /// One of the two games begins, by its film.
     pub(super) fn play(&mut self, edition: Edition) {
         self.start = None;
-        let dir = self.files.dir.clone();
-        let revolt = self.revolt.take();
-        if let Some(files) = revolt.filter(|_| edition == Edition::Revolt) {
-            if let Err(e) = self.change_to(files) {
-                self.notice = Some(format!("American Revolt does not start: {e:#}."));
-                return;
-            }
+        // (*American Revolt* has none of its own.)
+        let dir = self.syndicate.dir.clone();
+        let files = self.files_of(edition).context("its files are not there");
+        if let Err(e) = files.and_then(|files| self.change_to(files)) {
+            self.notice = Some(format!("The game does not start: {e:#}."));
+            return;
         }
         // MAIN.EXE runs INTRO.EXE and only looks at its own files after: without the film's the
         // game begins at its title.
@@ -48,8 +52,8 @@ impl Game {
         self.paint();
     }
 
-    /// The other game's files and screens in the place of the first one's.
-    fn change_to(&mut self, files: Rc<Files>) -> Result<()> {
+    /// A game's files and screens in the place of those there are, with a new campaign.
+    pub(super) fn change_to(&mut self, files: Rc<Files>) -> Result<()> {
         let was = &self.menu.setup;
         let setup = setup(&files, was.language, was.sound);
         let game = Campaign::start_of(files.edition);
@@ -63,6 +67,15 @@ impl Game {
         Ok(())
     }
 
+    /// The game that is chosen.
+    fn chosen(&self) -> Edition {
+        let game = self.start.as_ref().map(|start| start.game(&self.settings));
+        match game {
+            Some(settings::Campaign::Revolt) => Edition::Revolt,
+            _ => Edition::Syndicate,
+        }
+    }
+
     pub(super) fn start_turn(&mut self) -> bool {
         let Some(start) = &mut self.start else {
             return false;
@@ -74,8 +87,9 @@ impl Game {
                 if let Err(e) = self.settings.save() {
                     eprintln!("the settings were not saved: {e}");
                 }
-                self.play(chosen(&self.settings));
+                self.play(self.chosen());
             }
+            Some(End::Others) => self.open_others(),
             Some(End::Quit) => self.quit = true,
             None if new => self.paint(),
             None => {}

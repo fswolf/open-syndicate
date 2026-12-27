@@ -3,16 +3,17 @@
 //! of them, and what is said over the game's picture when one of them goes.
 
 use std::time::{Duration, Instant};
-use syn_engine::network::{Company, Sent, Turn};
+use syn_engine::network::{Sent, Turn};
 use syn_menu::parcel;
 use syn_mission::Others;
 use syn_net::client::{Client, Status, Why};
 use syn_net::door::{public, Door, Doorman};
+use syn_net::hub::Offer;
 use syn_net::hub::GRACE;
-use syn_net::message::{Build, Lobby, No, Someone};
+use syn_net::message::{Copies, Lobby, No, Played, Someone};
 use syn_net::serve::Server;
-use syn_net::{address, PORT, PROTOCOL};
-use syn_shell::lobby::{Act, Row, View};
+use syn_net::{address, PORT};
+use syn_shell::lobby::{self, Act, Row, View};
 
 /// The missions made for it: GAME90 to GAME99, by numbers from 1 in the
 /// original's list (0x5B520).
@@ -24,18 +25,10 @@ const SAID: Duration = Duration::from_secs(5);
 /// Turns not come for so long are spoken of.
 const STILL: Duration = Duration::from_millis(1500);
 
-/// Who this is for the hub: the game, and whether it is a campaign that is to be
-/// played together.
-#[derive(Clone, Copy)]
-pub struct Kind {
-    pub revolt: bool,
-    pub together: bool,
-    pub data: u64,
-}
+/// This program's version.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Party {
-    /// A campaign is played together, not a match.
-    together: bool,
     // (In this order they go: the connection first, the hub after.)
     pub client: Client,
     server: Option<Server>,
@@ -48,25 +41,9 @@ pub struct Party {
     turns: (usize, Instant),
 }
 
-fn build(kind: Kind) -> Build {
-    let Kind {
-        revolt,
-        together,
-        data,
-    } = kind;
-    Build {
-        protocol: PROTOCOL,
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        revolt,
-        together,
-        data,
-    }
-}
-
 impl Party {
-    fn new(client: Client, together: bool) -> Party {
+    fn new(client: Client) -> Party {
         Party {
-            together,
             client,
             server: None,
             door: None,
@@ -77,9 +54,9 @@ impl Party {
         }
     }
 
-    pub fn join(to: &str, name: &str, company: Company, kind: Kind) -> Party {
-        let client = Client::join(to, build(kind), name, company, 0);
-        Party::new(client, kind.together)
+    /// What is played is known once one is let in: it is in the lobby.
+    pub fn join(to: &str, name: &str, copies: Copies) -> Party {
+        Party::new(Client::join(to, VERSION, copies, name, 0))
     }
 
     /// This machine's is the hub.
@@ -89,19 +66,23 @@ impl Party {
 
     /// `open`: to others than this machine's; the router is then asked to
     /// let them in.
-    pub fn host(name: &str, company: Company, kind: Kind, open: bool) -> Result<Party, String> {
-        let me = build(kind);
-        // (A campaign's mission is yet to be chosen.)
-        let first = if kind.together { 0 } else { FIRST };
+    pub fn host(name: &str, played: Played, copies: Copies, open: bool) -> Result<Party, String> {
+        let offer = Offer {
+            version: VERSION.to_string(),
+            played,
+            data: copies.of(played.revolt).unwrap_or(0),
+            // (A campaign's mission is yet to be chosen.)
+            mission: if played.together { 0 } else { FIRST },
+        };
         // (Somebody else may have the port: another game of this machine's.)
         let ports = if open { PORT..PORT + 10 } else { 0..1 };
         let mut why = String::new();
         for port in ports {
-            match Server::start_at(me.clone(), first, port, open) {
+            match Server::start_at(offer.clone(), port, open) {
                 Ok(server) => {
                     let to = format!("127.0.0.1:{}", server.port);
-                    let client = Client::join(&to, me, name, company, server.token);
-                    let mut party = Party::new(client, kind.together);
+                    let client = Client::join(&to, VERSION, copies, name, server.token);
+                    let mut party = Party::new(client);
                     if open {
                         party.door = Some(Doorman::ask(server.port));
                         party.addresses = address::own();
@@ -199,57 +180,102 @@ impl Party {
         self.said = None;
     }
 
-    /// `colours` are the players', by their numbers.
-    pub fn view(&self, colours: [u32; 8]) -> View {
-        let lobby = &self.client.lobby;
-        let Some(me) = self.client.me() else {
-            return View::Find { busy: true };
-        };
-        let rows = lobby.people.iter().enumerate().map(|(n, p)| Row {
+    /// A campaign is played together, not a match.
+    fn together(&self) -> bool {
+        self.client.lobby.played.together
+    }
+
+    /// How many are in the lobby.
+    pub fn here(&self) -> usize {
+        let people = &self.client.lobby.people;
+        people.iter().filter(|p| p.here).count()
+    }
+
+    /// The lobby, once one is in. `colours` are the players', by their numbers.
+    pub fn view(&self, colours: [u32; 8]) -> Option<View> {
+        let now = &self.client.lobby;
+        let me = self.client.me()?;
+        let host = now.people.iter().find(|p| p.host);
+        let host = host.map_or("The host", |p| p.name.as_str());
+        let rows = now.people.iter().enumerate().map(|(n, p)| Row {
             name: p.name.clone(),
             // (The number a match begun now would give.)
             colour: colours[p.playing.map_or(n, usize::from) & 7],
-            note: note(p, self.together),
+            note: note(p, self.together()),
             good: p.ready && p.here,
             me: p.name == me.name,
         });
-        View::Lobby {
+        let (mode, game) = (lobby::mode(self.together()), lobby::game(now.played.revolt));
+        Some(View::Lobby {
+            title: match me.host {
+                true => "You are hosting".to_string(),
+                false => format!("You have joined {host}"),
+            },
+            what: format!("{mode}  \u{00B7}  {game}"),
+            next: self.next(me, host),
             rows: rows.collect(),
-            what: if self.together { "Mission" } else { "Map" },
-            mission: self.mission(me.host),
-            turns: me.host && !lobby.on && !self.together,
-            host: me.host && !lobby.on,
+            label: if self.together() { "Mission" } else { "Map" },
+            mission: self.mission(),
+            turns: me.host && !now.on && !self.together(),
+            host: me.host && !now.on,
             buttons: self.buttons(me),
             addresses: self.ways_in(),
+        })
+    }
+
+    /// What is to be done now, or waited for.
+    fn next(&self, me: &Someone, host: &str) -> String {
+        let lobby = &self.client.lobby;
+        let unchosen = self.together() && lobby.mission == 0;
+        let others = lobby.people.iter().filter(|p| !p.host);
+        if lobby.on {
+            return "They are still playing. You are in the next one.".into();
+        }
+        if !me.host {
+            return match (me.ready, unchosen) {
+                (true, _) => format!("You are ready. {host} starts the game."),
+                (false, true) => format!("{host} is choosing a mission. Press Ready."),
+                (false, false) => format!("Press Ready, and {host} starts the game."),
+            };
+        }
+        let slow: Vec<&str> = others
+            .clone()
+            .filter(|p| !p.ready)
+            .map(|p| p.name.as_str())
+            .collect();
+        match (others.count(), unchosen) {
+            (0, true) => "Send a friend one of the addresses, and choose a mission.".into(),
+            (0, false) => "Send your friends one of the addresses. Nobody is here yet.".into(),
+            (_, true) => "Choose a mission. The others wait here.".into(),
+            _ if slow.is_empty() => "Everybody is ready: press Begin.".into(),
+            _ => format!("Waiting for {} to press Ready.", slow.join(", ")),
         }
     }
 
-    fn mission(&self, host: bool) -> String {
+    fn mission(&self) -> String {
         let lobby = &self.client.lobby;
-        match (self.together, lobby.on, lobby.mission) {
-            (false, true, _) => "A match is on. You are in the next one.".to_string(),
-            (true, true, _) => "One is on. You are in the next one.".to_string(),
-            (false, false, n) => format!("Level {} of {MISSIONS}", n.wrapping_sub(FIRST - 1)),
-            (true, false, 0) if host => "Not chosen yet".to_string(),
-            (true, false, 0) => "The host is choosing one".to_string(),
+        match (self.together(), lobby.on, lobby.mission) {
+            (false, _, n) => format!("Level {} of {MISSIONS}", n.wrapping_sub(FIRST - 1)),
+            (true, true, _) => "Being played".to_string(),
+            (true, false, 0) => "Not chosen yet".to_string(),
             (true, false, n) => parcel::place(n).unwrap_or_default(),
         }
     }
 
     fn buttons(&self, me: &Someone) -> Vec<(Act, &'static str)> {
-        let leave = (Act::Leave, "Leave");
+        let lobby = &self.client.lobby;
         let ready = match me.ready {
             false => (Act::Ready, "Ready"),
             true => (Act::Ready, "Not ready yet"),
         };
         let begin = (Act::Begin, "Begin");
-        match (self.together, me.host) {
-            (false, true) => vec![begin, (Act::Team, "Your team"), leave],
+        let (stop, leave) = ((Act::Leave, "Stop hosting"), (Act::Leave, "Leave"));
+        match (self.together(), me.host) {
+            (false, true) if lobby.on => vec![(Act::Team, "Your team"), stop],
+            (false, true) => vec![begin, (Act::Team, "Your team"), stop],
             (false, false) => vec![ready, (Act::Team, "Your team"), leave],
-            (true, true) if self.client.lobby.mission == 0 => {
-                vec![(Act::Team, "Choose a mission"), leave]
-            }
-            (true, true) => vec![begin, (Act::Team, "Your team"), leave],
+            (true, true) if lobby.mission == 0 => vec![(Act::Team, "Choose a mission"), stop],
+            (true, true) => vec![begin, (Act::Team, "Another mission"), stop],
             (true, false) => vec![ready, leave],
         }
     }
@@ -328,24 +354,15 @@ fn told(why: &Why) -> String {
         Why::Refused(no) => match no {
             No::Full => "There is no place left there.".into(),
             // (Two builds on the way to a version have the same number.)
-            No::Version(v) if v == env!("CARGO_PKG_VERSION") => {
+            No::Version(v) if v == VERSION => {
                 "Their Open Syndicate is another build than this one: get the same.".into()
             }
             No::Version(v) => format!(
                 "That is version {v} of Open Syndicate, and this is {}.",
-                env!("CARGO_PKG_VERSION")
+                VERSION
             ),
-            No::Campaign { revolt: true } => {
-                "They play American Revolt: choose it when Open Syndicate starts.".into()
-            }
-            No::Campaign { revolt: false } => {
-                "They play Syndicate: choose it when Open Syndicate starts.".into()
-            }
-            No::Together(true) => {
-                "They play a campaign together: join from F12, Game, Co-op.".into()
-            }
-            No::Together(false) => {
-                "They fight each other: join from F12, Game, Multiplayer.".into()
+            No::Without { revolt } => {
+                format!("They play {}, which you do not have.", lobby::game(*revolt))
             }
             No::Data => "Their copy of the game has other missions than yours.".into(),
             No::Astray => {

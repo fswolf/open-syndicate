@@ -9,17 +9,23 @@ use syn_engine::network::{Company, Event, Sent, Turn};
 use syn_engine::newgame::Recruit;
 use syn_engine::orders::Order;
 use syn_net::client::{Client, Status, Why};
-use syn_net::message::{Build, No};
+use syn_net::hub::Offer;
+use syn_net::message::{Copies, No, Played};
 use syn_net::serve::Server;
-use syn_net::PROTOCOL;
 
-fn build() -> Build {
-    Build {
-        protocol: PROTOCOL,
+fn offer() -> Offer {
+    Offer {
         version: "1".into(),
-        revolt: false,
-        together: false,
+        played: Played::default(),
         data: 1,
+        mission: 90,
+    }
+}
+
+fn copies(data: u64) -> Copies {
+    Copies {
+        syndicate: Some(data),
+        revolt: None,
     }
 }
 
@@ -31,13 +37,11 @@ fn company() -> Company {
 }
 
 fn join(port: u16, name: &str, token: u64) -> Client {
-    Client::join(
-        &format!("127.0.0.1:{port}"),
-        build(),
-        name,
-        company(),
-        token,
-    )
+    let to = format!("127.0.0.1:{port}");
+    let mut c = Client::join(&to, "1", copies(1), name, token);
+    // (Said before there is a connection, it goes with the welcome.)
+    c.company(company());
+    c
 }
 
 /// All looked after until it is so, or for ten seconds.
@@ -72,7 +76,7 @@ fn turns(c: &Client) -> &[Turn] {
 
 #[test]
 fn a_match_is_joined_played_and_left() {
-    let server = Server::start_at(build(), 90, 0, false).unwrap();
+    let server = Server::start_at(offer(), 0, false).unwrap();
     let mut host = join(server.port, "Ann", server.token);
     until(&mut [&mut host], |c| c[0].status == Status::In);
     let mut guest = join(server.port, "Ann", 0);
@@ -135,10 +139,9 @@ fn who_cannot_get_in_is_told() {
             "Nobody is hosting a game at 127.0.0.1:{port}."
         )))
     );
-    let server = Server::start_at(build(), 90, 0, false).unwrap();
-    let other = Build { data: 2, ..build() };
+    let server = Server::start_at(offer(), 0, false).unwrap();
     let to = format!("127.0.0.1:{}", server.port);
-    let mut c = Client::join(&to, other, "x", company(), 0);
+    let mut c = Client::join(&to, "1", copies(2), "x", 0);
     until(&mut [&mut c], |c| matches!(c[0].status, Status::Out(_)));
     assert_eq!(c.status, Status::Out(Why::Refused(No::Data)));
     // Something else altogether on the line is told and hung up on; and
@@ -200,7 +203,7 @@ fn middle(to: u16) -> Middle {
 
 #[test]
 fn a_line_cut_and_mended_misses_nothing() {
-    let server = Server::start_at(build(), 90, 0, false).unwrap();
+    let server = Server::start_at(offer(), 0, false).unwrap();
     let line = middle(server.port);
     let mut host = join(server.port, "Ann", server.token);
     let mut guest = join(line.port, "Bob", 0);

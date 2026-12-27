@@ -25,7 +25,7 @@
 > **No game data is included.** You need your own copy of Syndicate. Open Syndicate replaces the
 > game's program, not its world: every map, agent, sound and briefing comes from your copy.
 
-> **0.7.2 is an early test release.** The whole game is in, and its rules have been checked at length
+> **0.7.3 is an early test release.** The whole game is in, and its rules have been checked at length
 > against the original, but few people have played it through yet, and the Windows and macOS builds
 > have been compiled but not played. Save often, and please [report what goes wrong](../../issues).
 
@@ -81,8 +81,8 @@ that vanishes the moment it walks indoors. Open Syndicate runs the game natively
 2. **Point it at your game.** Either works:
    - put your copy's folder, named `syndicate`, next to the program;
    - or just run it. If it can't find the game it asks for the folder, and remembers it.
-3. **Play.** If you have *American Revolt* too, you first pick [which of the two](#american-revolt).
-   **F12** opens the options at any time.
+3. **Play.** Pick a game on the start screen, or **Multiplayer** under it, for
+   [co-op and versus](#playing-with-others). **F12** opens the options at any time.
 
 The folder it needs is the one called `DATA` with `HSPR-0.DAT`, `HBLK01.DAT` and `GAME01.DAT` in it.
 Pointing at any folder up to four levels above is fine. Developed with the *Syndicate Plus* CD and
@@ -94,11 +94,11 @@ The data disk has a `DATA` folder of its own (`DATADISK/DATA` in *Syndicate Plus
 first game's and it's found by itself; if it lies somewhere else, set `SYNDICATE_REVOLT_DATA` to it.
 
 With both there, the game starts as *Syndicate Plus* did: pick one of the two on a split screen, with
-the arrow keys and **Enter** or a click. The language is on the same screen. To change over, close the
+the arrow keys and **Enter** or a click. Multiplayer and the language are on the same screen. To change over, close the
 game and start it again; each has saved games of its own.
 
 <p align="center">
-  <img src="docs/screenshots/start.png" width="800" alt="The start screen: Syndicate lit on the left, American Revolt dark on the right, five languages below">
+  <img src="docs/screenshots/start.png" width="800" alt="The start screen: Syndicate lit on the left, American Revolt dark on the right, Multiplayer and five languages below">
 </p>
 
 It's meant for people who have finished the first game, and it's as hard as they say: you begin with
@@ -121,15 +121,27 @@ The original could only be played over an office network of its day, and only ag
 you hosts and everybody else connects to them over TCP/IP, across the internet or at home, on Linux, Windows
 and macOS together. There's no account and no server in between.
 
-Everybody needs their own copy of the game, the same version of Open Syndicate and the same campaign (*Syndicate*
-or *American Revolt*). A slow player doesn't hold up the rest. If your connection drops you have a minute to
+<p align="center">
+  <img src="docs/screenshots/multiplayer-host.png" width="800" alt="Hosting a game: Syndicate or American Revolt, a co-op campaign or versus">
+</p>
+
+1. Everybody presses **Multiplayer** on the start screen.
+2. One of you takes **Host a game**, picks *Syndicate* or *American Revolt*, and either
+   [**Co-op campaign**](#co-op-campaign) or [**Versus**](#versus). Both games have both.
+3. The host's lobby shows an address: send it to the others.
+4. The others take **Join a game** and type or paste it. They get the game and the mode the host has picked.
+5. The lobby says whose game it is, what is played, and what to do next.
+
+*American Revolt*'s own main menu has a line for it, too. From there you host with the campaign you're in.
+
+Everybody needs their own copy of the game that is played, and the same version of Open Syndicate. A slow player doesn't hold up the rest. If your connection drops you have a minute to
 get back in, and your place is kept.
 
-The host sends the others the address the lobby shows. Your router is asked to let them in (UPnP); if it won't be
+As the host, your router is asked to let them in (UPnP); if it won't be
 asked, forward **TCP port 19930** to your computer on the router's own page. It's your home's address on the
 internet, so give it to people you know. The port is only open while you host.
 
-### The campaign together
+### Co-op campaign
 
 Two to four of you play the campaign's own missions with one team, each with agents of their own: two each
 for two players, one each for four.
@@ -138,30 +150,28 @@ for two players, one each for four.
   <img src="docs/screenshots/co-op.png" width="800" alt="The first mission of American Revolt played by two: a line over the picture says who has which agents">
 </p>
 
-1. **F12 → Game → Co-op.** One of you **hosts**, the others type or paste the address and **join**.
-2. The host presses **Choose a mission** and carries on with their campaign as ever: load a game or begin one,
-   then the map, the briefing, the team. **ACCEPT** there leads back to the lobby, and **Begin** takes everybody
-   along.
+1. The host presses **Choose a mission** and carries on with their campaign as ever: load a game or begin one,
+   then the map, the briefing, the team. **ACCEPT** there leads back to the lobby. (So does **Esc** on the main
+   menu, with nothing chosen.)
+2. The others press **Ready**, and the host's **Begin** takes everybody along.
 3. You see each other's agents and their health, but only order your own about. A click on a partner's agent
    follows it, and a right click on its box looks at it.
 
 It's the host's campaign: the money, the territory and whoever is persuaded are theirs, and so is the save. The
-others see the same debriefing and are then back in the lobby, their own campaigns as they left them.
+others see the same debriefing and are then back in the lobby. Their own campaigns stay as they were.
 
 - There's no pausing. When the mission is won it goes on until everybody has pressed **Space**.
 - **Esc**, once you've said yes, takes you out alone, and your agents go to those who stay. The host's abandons
   the mission for all. It goes on while you're being asked.
 
-### Against each other
+### Versus
 
 <p align="center">
   <img src="docs/screenshots/multiplayer.png" width="800" alt="The multiplayer lobby: two players, the map, and the addresses to give out">
 </p>
 
-1. **F12 → Game → Multiplayer** from the main menu (*American Revolt* has a line for it there). You come to
-   your multiplayer team: arm them and press **ACCEPT**.
-2. **Host a game**, and send the others the address it shows you.
-3. The others type or paste that address and **Join**. The host picks the map and begins.
+1. **Your team** in the lobby is where you arm your agents; **ACCEPT** there brings you back.
+2. The host picks the map. The others press **Ready**, and the host's **Begin** starts it.
 
 It's played by *American Revolt*'s rules, in both games:
 
@@ -222,7 +232,7 @@ On a Mac or a laptop, the F keys may need **Fn**.
 - **Persuadertron range:** with one in hand, dashes on the ground show how far it reaches. People near
   it are outlined: green if they'll join you, orange if you don't have enough followers for them yet.
   Off, you find out as in 1993, by trying.
-- **Language** (also on the start screen, if you have both games): English, French, Italian, German or Spanish: the menus, the briefings, the messages
+- **Language** (also on the start screen): English, French, Italian, German or Spanish: the menus, the briefings, the messages
   in a mission and the intro's captions. It changes at once, wherever you are, except for the intro,
   which speaks the new one the next time you start the game. German is the words only: the fire, the
   blood and the screams that were cut from the German version stay in.
@@ -357,7 +367,7 @@ cargo run --release -p syn-game -- ~/Games/syndicate   # or give it the folder
 Without sound: `cargo run --release -p syn-game --no-default-features`.
 
 **Packages.** Every push to `main` builds the Linux, Windows and macOS packages on GitHub Actions
-(download them from the run's page), and pushing a tag like `v0.7.2` publishes them as a release.
+(download them from the run's page), and pushing a tag like `v0.7.3` publishes them as a release.
 To make them on your own Linux machine:
 
 ```sh

@@ -106,9 +106,8 @@ pub enum Leave {
     /// Screen 4: a network game, from the main menu.
     Network,
     /// Of the screens of one with others: ACCEPT, where the original has its list of
-    /// maps (AR 0x2A800); and of a network game's MENU, back to the game alone.
+    /// maps (AR 0x2A800); and of a network game's MENU, which had led back to the game alone.
     Lobby,
-    Alone,
 }
 
 /// What a step did.
@@ -951,8 +950,9 @@ impl Menu {
             to => to,
         };
         let gone = match (self.round, to) {
-            (Round::Match | Round::Host, Screen::Mission) | (Round::Guest, _) => Some(Leave::Lobby),
-            (Round::Match, Screen::MainMenu) => Some(Leave::Alone),
+            (Round::Guest, _)
+            | (Round::Host, Screen::Mission)
+            | (Round::Match, Screen::Mission | Screen::MainMenu) => Some(Leave::Lobby),
             _ => None,
         };
         if let Some(leave) = gone {
@@ -1006,17 +1006,6 @@ impl Menu {
             revolt: self.game.edition().revolt(),
             others: self.others,
         }
-    }
-
-    /// The fourth line of *American Revolt*'s main menu gone to, from either game's:
-    /// whether that can be, just now.
-    pub fn open_network(&mut self) -> bool {
-        let here = self.screen == Screen::MainMenu && self.film.is_none() && self.left.is_none();
-        if here && self.todo.front() == Some(&Op::Pass) {
-            self.todo.push_front(Op::Gone(Leave::Network));
-            return true;
-        }
-        false
     }
 
     /// 0x37A42: the main menu's function keys.

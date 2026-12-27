@@ -1,8 +1,8 @@
 //! What the hub does, without a socket or a clock in it: messages and the time
 //! go in, messages come out.
 
-use crate::message::{fit, Begin, Build, Down, Hello, Lobby, No, Someone, Up, EVENTS};
-use crate::{PROTOCOL, TURN};
+use crate::message::{fit, Begin, Down, Hello, Lobby, No, Played, Someone, Up, EVENTS};
+use crate::TURN;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 use syn_engine::network::{Company, Event, Sent, Turn, PLAYERS};
@@ -15,6 +15,8 @@ pub type Peer = u64;
 pub const GRACE: Duration = Duration::from_secs(60);
 /// How long a match waits for a machine that has yet to load the mission.
 const LOADING: Duration = Duration::from_secs(20);
+/// How long somebody new may take to say with what agents.
+const SAYING: Duration = Duration::from_secs(2);
 const PING: Duration = Duration::from_secs(2);
 /// Nothing heard for this long: the connection is gone.
 const SILENCE: Duration = Duration::from_secs(12);
@@ -29,7 +31,8 @@ struct Person {
     name: String,
     token: u64,
     peer: Option<Peer>,
-    company: Company,
+    /// Its agents; none until they have come.
+    company: Option<Company>,
     ready: bool,
     ping: u16,
     heard: Duration,
@@ -54,8 +57,20 @@ struct Match {
     digests: BTreeMap<u32, [Option<u32>; PLAYERS]>,
 }
 
+/// What a hub is made for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// The program's version: all have to have it.
+    pub version: String,
+    pub played: Played,
+    /// The number of the hub's own copy of the game that is played.
+    pub data: u64,
+    /// The mission chosen at first; 0: none.
+    pub mission: u16,
+}
+
 pub struct Hub {
-    build: Build,
+    offer: Offer,
     /// Who shows this is the hub's own player.
     host_token: u64,
     people: Vec<Person>,
@@ -63,6 +78,8 @@ pub struct Hub {
     /// The campaign it is of, if it is played together.
     campaign: Vec<u8>,
     playing: Option<Match>,
+    /// The hub's player wants to begin, since when.
+    begins: Option<Duration>,
     games: u32,
     pinged: Duration,
     /// Makes tokens; begun from something nobody can guess.
@@ -88,17 +105,15 @@ fn fair(s: &Sent, together: bool) -> bool {
 }
 
 impl Hub {
-    pub fn new(build: Build, mission: u16, seed: u64) -> Hub {
+    pub fn new(offer: Offer, seed: u64) -> Hub {
         let mut hub = Hub {
-            build: Build {
-                protocol: PROTOCOL,
-                ..build
-            },
+            mission: offer.mission,
+            offer,
             host_token: 0,
             people: Vec::new(),
-            mission,
             campaign: Vec::new(),
             playing: None,
+            begins: None,
             games: 0,
             pinged: Duration::ZERO,
             seed: seed | 1,
@@ -146,6 +161,7 @@ impl Hub {
             ping: p.ping,
         };
         Lobby {
+            played: self.offer.played,
             people: self.people.iter().map(someone).collect(),
             mission: self.mission,
             on: self.playing.is_some(),
@@ -169,7 +185,7 @@ impl Hub {
             Ok(up) => up,
             Err(other) => {
                 let no = match other {
-                    Some(_) => No::Version(self.build.version.clone()),
+                    Some(_) => No::Version(self.offer.version.clone()),
                     None => No::Garbled,
                 };
                 self.refuse(peer, no);
@@ -190,7 +206,7 @@ impl Hub {
                 self.refuse(peer, No::Garbled);
                 self.gone(peer, now);
             }
-            Up::Company(c) => self.people[n].company = *c,
+            Up::Company(c) => self.people[n].company = Some(*c),
             Up::Ready(ready) => {
                 self.people[n].ready = ready;
                 self.tell_lobby();
@@ -204,7 +220,10 @@ impl Hub {
                 (self.mission, self.campaign) = (mission, campaign);
                 self.tell_lobby();
             }
-            Up::Begin if host && self.playing.is_none() => self.begin(now),
+            Up::Begin if host && self.playing.is_none() => {
+                self.begins = Some(now);
+                self.begin(now);
+            }
             Up::Mission(_) | Up::Begin | Up::Campaign { .. } => {}
             Up::Played {
                 game: g,
@@ -214,7 +233,7 @@ impl Hub {
             Up::Orders { game: g, orders } if g == game => {
                 let p = &mut self.people[n];
                 if p.playing.is_some() {
-                    let together = self.build.together;
+                    let together = self.offer.played.together;
                     p.waiting
                         .extend(orders.into_iter().filter(|s| fair(s, together)));
                     // (The oldest go: somebody holds a button down.)
@@ -235,17 +254,15 @@ impl Hub {
     }
 
     fn hello(&mut self, peer: Peer, h: Hello, now: Duration) {
-        let b = &self.build;
-        let no = if h.build.version != b.version {
-            Some(No::Version(b.version.clone()))
-        } else if h.build.revolt != b.revolt {
-            Some(No::Campaign { revolt: b.revolt })
-        } else if h.build.together != b.together {
-            Some(No::Together(b.together))
-        } else if h.build.data != b.data {
-            Some(No::Data)
-        } else {
-            None
+        let Offer {
+            version, played, ..
+        } = &self.offer;
+        let Played { revolt, together } = *played;
+        let no = match h.copies.of(revolt) {
+            _ if h.version != *version => Some(No::Version(version.clone())),
+            None => Some(No::Without { revolt }),
+            Some(data) if data != self.offer.data => Some(No::Data),
+            Some(_) => None,
         };
         if let Some(no) = no {
             return self.refuse(peer, no);
@@ -268,7 +285,7 @@ impl Hub {
                 (n, have)
             }
             None => {
-                let most = match self.build.together {
+                let most = match together {
                     true => together::PLAYERS,
                     false => PLAYERS,
                 };
@@ -281,7 +298,7 @@ impl Hub {
                     name: self.a_name(&h.name),
                     token,
                     peer: None,
-                    company: h.company.clone(),
+                    company: None,
                     ready: false,
                     ping: 0,
                     heard: now,
@@ -296,9 +313,6 @@ impl Hub {
         };
         let p = &mut self.people[n];
         (p.peer, p.gone, p.heard) = (Some(peer), None, now);
-        if p.playing.is_none() {
-            p.company = h.company;
-        }
         let (token, name) = (p.token, p.name.clone());
         let lobby = self.lobby();
         self.out.push((peer, Down::Welcome { token, name, lobby }));
@@ -359,8 +373,23 @@ impl Hub {
 
     /// All who are here, by their order in the lobby. (Who wants to is to see to it
     /// that they are ready: the hub's player can begin without somebody.)
+    ///
+    /// Somebody let in this very moment has yet to say with what agents, and is waited for;
+    /// who does not say it is no player.
     fn begin(&mut self, now: Duration) {
-        if self.build.together && self.campaign.is_empty() {
+        let Some(since) = self.begins else { return };
+        let unsaid = |p: &Person| p.company.is_none();
+        let mute = self.people.iter().filter(|p| unsaid(p));
+        let mute: Vec<Peer> = mute.filter_map(|p| p.peer).collect();
+        if !mute.is_empty() && now.saturating_sub(since) < SAYING {
+            return;
+        }
+        self.begins = None;
+        for peer in mute {
+            self.refuse(peer, No::Garbled);
+            self.gone(peer, now);
+        }
+        if self.offer.played.together && self.campaign.is_empty() {
             return;
         }
         self.people.retain(|p| p.peer.is_some());
@@ -373,10 +402,14 @@ impl Hub {
             mission: self.mission,
             you: 0,
             names: self.people.iter().map(|p| p.name.clone()).collect(),
-            companies: self.people.iter().map(|p| p.company.clone()).collect(),
+            companies: self
+                .people
+                .iter()
+                .filter_map(|p| p.company.clone())
+                .collect(),
             campaign: std::mem::take(&mut self.campaign),
         };
-        if self.build.together {
+        if self.offer.played.together {
             // The campaign goes on from this mission: the next is yet to be chosen.
             self.mission = 0;
         }
@@ -465,7 +498,7 @@ impl Hub {
         }
         // A campaign's mission ends for all in the same turn, and then its owner
         // leaves: those behind have all its turns, and nobody is waited for.
-        if self.build.together && self.people[n].token == self.host_token {
+        if self.offer.played.together && self.people[n].token == self.host_token {
             self.people.iter_mut().for_each(|p| p.playing = None);
         }
         if self.people.iter().all(|p| p.playing.is_none()) {
@@ -516,6 +549,7 @@ impl Hub {
             self.people.remove(n);
             self.tell_lobby();
         }
+        self.begin(now);
         self.turns(now);
     }
 

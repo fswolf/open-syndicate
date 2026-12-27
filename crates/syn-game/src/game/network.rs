@@ -1,36 +1,48 @@
-//! The game while it is played with others: the company of its own that goes
-//! from match to match, the lobby, the matches. The game alone waits meanwhile,
-//! as it was.
+//! The game while it is played with others: the pages where they are found, the lobby, the
+//! matches. (A campaign with others is `together`'s.)
 //!
-//! As in *American Revolt*: the main menu's fourth line leads to the team's
-//! screen with the network game's company, ACCEPT there to where the others
-//! are found (here the lobby's overlay, there a list of maps), a mission to the
-//! debriefing and that to the team's screen again; MENU leads back.
+//! It is come to from the start's screen, or by the fourth line of *American Revolt*'s main
+//! menu (which had the team's screen first, and where the others are found after it). The host
+//! has chosen which game is played and how; whoever joins is told it by the hub, and the game's
+//! files are put on for that, whatever was on before. Out of it, all is as it was.
+//!
+//! A match is as in *American Revolt*: a company of its own that goes from match to match; the
+//! team's screen; a mission to the debriefing and that to the team's screen again. ACCEPT and
+//! MENU there both lead to the lobby.
 
-use super::party::{End, Kind, Party, FIRST, MISSIONS};
+use super::party::{End, Party, FIRST, MISSIONS};
 use super::together::Shared;
 use super::*;
 use syn_engine::scanner::SIDES;
 use syn_menu::Network;
 use syn_net::client::Status;
-use syn_shell::lobby::{Act, Panel, View};
+use syn_net::message::{Copies, Played};
+use syn_shell::lobby::{Act, Page, Panel, View};
 use syn_shell::settings::Typed;
 
 /// What is played with the others.
 pub(super) enum Way {
-    /// Matches, with a company for them.
-    Match {
-        /// The game alone.
-        solo: Box<Campaign>,
-        /// The company, as the last match left it.
-        kept: Box<Network>,
-    },
+    /// Matches, with a company for them, as the last match left it.
+    Match(Box<Network>),
     /// A campaign (`together`).
     Together(Shared),
 }
 
+/// Where one was, and comes back to.
+pub(super) enum Home {
+    /// The start's screen.
+    Start,
+    /// The main menu, with a campaign that has been played alone.
+    Menu {
+        files: Rc<Files>,
+        game: Box<Campaign>,
+    },
+}
+
 pub struct Net {
-    pub(super) way: Way,
+    pub(super) home: Home,
+    /// Once one is let in.
+    pub(super) way: Option<Way>,
     pub panel: Panel,
     pub(super) party: Option<Party>,
     /// The match or mission that is on here, by the hub's number for it.
@@ -45,35 +57,12 @@ pub struct Net {
     pub(super) closed: bool,
 }
 
-impl Net {
-    pub(super) fn new(way: Way, files: &Files) -> Net {
-        let typed = Typed::load();
-        let palette = files.palette(Files::NETWORK_COLOURS);
-        let title = match way {
-            Way::Match { .. } => "Multiplayer",
-            Way::Together(_) => "Co-op campaign",
-        };
-        Net {
-            colours: palette.map_or([0x808080; 8], |p| {
-                SIDES.map(|c| Game::colour(p.0[c as usize]))
-            }),
-            way,
-            panel: Panel::with(title, typed.name, typed.address),
-            party: None,
-            game: None,
-            line: None,
-            shown: None,
-            closed: false,
-        }
-    }
-}
-
 impl Game {
     pub fn networked(&self) -> bool {
         self.network.is_some()
     }
 
-    /// The lobby's overlay, while it is up.
+    /// The overlay, while it is up.
     pub fn lobby(&self) -> Option<(&Panel, View)> {
         let n = self.network.as_ref().filter(|n| n.panel.open)?;
         Some((&n.panel, self.view(n)))
@@ -113,62 +102,178 @@ impl Game {
     }
 
     fn view(&self, n: &Net) -> View {
-        let party = n.party.as_ref();
-        party.map_or(View::Find { busy: false }, |p| p.view(n.colours))
+        // (From a campaign's own menu that campaign is what can be hosted.)
+        let both = matches!(n.home, Home::Start) && self.revolt.is_some();
+        let lobby = n.party.as_ref().and_then(|p| p.view(n.colours));
+        lobby.unwrap_or(View::Find {
+            busy: n.party.is_some(),
+            both,
+        })
     }
 
-    /// From the options: there as soon as the main menu can be left. Whether it
-    /// could.
-    pub fn open_network(&mut self) -> bool {
-        self.mission.is_none() && self.network.is_none() && self.menu.open_network()
+    /// The pages where others are found, over what is on.
+    pub(super) fn open_others(&mut self) {
+        if let Some(n) = &mut self.network {
+            return n.panel.show();
+        }
+        let (home, revolt) = match &self.start {
+            Some(start) => (
+                Home::Start,
+                start.game(&self.settings) == settings::Campaign::Revolt,
+            ),
+            None => (
+                Home::Menu {
+                    files: self.files.clone(),
+                    game: Box::new(self.menu.game.clone()),
+                },
+                self.files.edition.revolt(),
+            ),
+        };
+        let typed = Typed::load();
+        let mut panel = Panel::with(typed.name, typed.address);
+        panel.revolt = revolt;
+        panel.show();
+        self.network = Some(Box::new(Net {
+            home,
+            way: None,
+            panel,
+            party: None,
+            game: None,
+            line: None,
+            colours: [0x808080; 8],
+            shown: None,
+            closed: false,
+        }));
     }
 
-    /// The main menu's fourth line.
+    /// The main menu's fourth line: to the others, over that menu.
     pub(super) fn enter_network(&mut self) {
-        if self.network.is_some() {
-            // (A campaign is played together: its lobby is where the others are.)
-            self.back();
-            self.open_together();
-            return;
-        }
-        let solo = self.menu.game.clone();
-        let of_file = solo.network.as_deref().cloned();
-        let kept = of_file
-            .or_else(|| self.company.take())
-            .unwrap_or_else(|| Network::of(self.files.edition));
-        let game = solo.for_network(&kept);
-        self.network = Some(Box::new(Net::new(
-            Way::Match {
-                solo: Box::new(solo),
-                kept: Box::new(kept),
-            },
-            &self.files,
-        )));
-        self.come_in(Entry::Team, game);
+        self.back();
+        self.open_others();
     }
 
-    /// Back to the game alone; the others are left.
-    pub(super) fn leave_network(&mut self) {
-        let Some(n) = self.network.take() else {
+    /// The hub has let this player in: what is played there is put on here.
+    fn arrive(&mut self) {
+        let Some(n) = &self.network else { return };
+        let Some(p) = n.party.as_ref().filter(|p| p.client.me().is_some()) else {
             return;
         };
-        let Way::Match { mut solo, mut kept } = n.way else {
+        if n.way.is_some() {
             return;
-        };
-        self.menu.game.put_by(&mut kept);
-        match &mut solo.network {
-            // (It is in the saved games of *American Revolt*.)
-            Some(old) => *old = kept,
-            None => self.company = Some(*kept),
         }
-        self.come_in(Entry::Back, *solo);
+        let (Played { revolt, together }, hosted) = (p.client.lobby.played, p.hosts());
+        let edition = Edition::of(revolt);
+        let own = match &n.home {
+            Home::Menu { game, .. } if self.files.edition == edition => Some(game.clone()),
+            _ => None,
+        };
+        if own.is_none() {
+            let put = self.files_of(edition).context("its files are not there");
+            if let Err(e) = put.and_then(|files| self.change_to(files)) {
+                if let Some(n) = &mut self.network {
+                    (n.party, n.panel.said) = (None, format!("It does not start: {e:#}."));
+                }
+                return;
+            }
+        }
+        let way = match together {
+            true => Way::Together(Shared::new(hosted)),
+            false => {
+                // (*American Revolt*'s saved games have it.)
+                let saved = own.and_then(|game| game.network.as_deref().cloned());
+                let kept = saved
+                    .or_else(|| self.companies[revolt as usize].take())
+                    .unwrap_or_else(|| Network::of(edition));
+                self.menu.game = self.menu.game.for_network(&kept);
+                Way::Match(Box::new(kept))
+            }
+        };
+        let company = self.menu.game.company();
+        let palette = self.files.palette(Files::NETWORK_COLOURS);
+        let Some(n) = &mut self.network else { return };
+        if let Ok(p) = palette {
+            n.colours = SIDES.map(|c| Game::colour(p.0[c as usize]));
+        }
+        n.way = Some(way);
+        n.panel.said.clear();
+        if let Some(p) = &mut n.party {
+            p.client.company(company);
+        }
     }
 
-    /// ACCEPT on the team's screen.
+    /// The others are gone, or left: back to where one was, with the pages there again.
+    fn go_from_others(&mut self) {
+        let Some(n) = &mut self.network else { return };
+        n.party = None;
+        let Some(way) = n.way.take() else { return };
+        let campaign = matches!(&way, Way::Together(s) if s.hosted) && self.start.is_none();
+        // (Who joined can try the same address again.)
+        n.panel.page = match &way {
+            Way::Together(s) if s.hosted => Page::Door,
+            _ if n.panel.page == Page::Host => Page::Door,
+            _ => Page::Join,
+        };
+        match way {
+            // The host's campaign has been gone on with: it is alone again from where it is.
+            Way::Together(s) if campaign => {
+                if s.chosen {
+                    self.at_team_again();
+                }
+                let game = Box::new(self.menu.game.clone());
+                let files = self.files.clone();
+                if let Some(n) = &mut self.network {
+                    n.home = Home::Menu { files, game };
+                    n.panel.show();
+                }
+                return;
+            }
+            Way::Together(_) => {}
+            Way::Match(mut kept) => {
+                self.menu.game.put_by(&mut kept);
+                let edition = self.files.edition;
+                let saved = match &mut n.home {
+                    Home::Menu { files, game } if files.edition == edition => game.network.as_mut(),
+                    _ => None,
+                };
+                match saved {
+                    Some(old) => *old = kept,
+                    None => self.companies[edition.revolt() as usize] = Some(*kept),
+                }
+            }
+        }
+        self.go_home();
+        if let Some(n) = &mut self.network {
+            n.panel.show();
+        }
+    }
+
+    fn go_home(&mut self) {
+        let Some(n) = &self.network else { return };
+        match &n.home {
+            Home::Start if self.start.is_some() => {}
+            Home::Start => {
+                if let Some(a) = &self.audio {
+                    a.silence();
+                    a.tune(-1);
+                }
+                self.begin();
+            }
+            Home::Menu { files, game } => {
+                let (files, game) = (files.clone(), Campaign::clone(game));
+                if let Err(e) = self.change_to(files) {
+                    self.notice = Some(format!("The screens stopped: {e:#}."));
+                    return;
+                }
+                self.come_in(Entry::Back, game);
+            }
+        }
+    }
+
+    /// ACCEPT or MENU on the team's screen, or the way on from the debriefing.
     pub(super) fn open_lobby(&mut self) {
         let company = self.menu.game.company();
         let Some(n) = &mut self.network else { return };
-        if let Way::Together(_) = n.way {
+        if let Some(Way::Together(_)) = n.way {
             return self.back_together();
         }
         if !n.panel.open {
@@ -179,43 +284,35 @@ impl Game {
         }
     }
 
-    /// What was pressed or chosen in the lobby. What it gives is to be put
+    /// The games there are on this machine.
+    fn copies(&self) -> Copies {
+        let of = |edition| self.files_of(edition).map(|f| f.digest());
+        Copies {
+            syndicate: of(Edition::Syndicate),
+            revolt: of(Edition::Revolt),
+        }
+    }
+
+    /// What was pressed or chosen in the overlay. What it gives is to be put
     /// where it can be pasted from.
     pub fn act(&mut self, act: Act) -> Option<String> {
-        let revolt = self.files.edition.revolt();
-        let company = self.menu.game.company();
         let n = self.network.as_mut()?;
-        let together = matches!(n.way, Way::Together(_));
-        let (name, address) = (n.panel.name.clone(), n.panel.address.clone());
         n.panel.said.clear();
         match act {
-            Act::Host | Act::Join => {
-                let typed = Typed { name, address };
-                if let Err(e) = typed.save() {
-                    eprintln!("the name was not saved: {e}");
-                }
-                let kind = Kind {
-                    revolt,
-                    together,
-                    data: self.files.digest(),
-                };
-                let party = match act {
-                    Act::Host => Party::host(&typed.name, company, kind, !n.closed),
-                    _ if typed.address.trim().is_empty() => {
-                        Err("Type the address the host gave you, or host.".to_string())
-                    }
-                    _ => Ok(Party::join(&typed.address, &typed.name, company, kind)),
-                };
-                match party {
-                    Ok(party) => n.party = Some(party),
-                    Err(why) => n.panel.said = why,
-                }
-            }
+            Act::Host | Act::Join => self.seek(act == Act::Host),
             Act::Cancel => n.party = None,
-            Act::Leave | Act::Team | Act::Begin if together => self.act_together(act),
-            Act::Leave if n.party.is_some() => n.party = None,
-            Act::Leave | Act::Team => {
+            Act::Close => {
+                // (The others may have gone this very moment.)
+                self.go_from_others();
+                self.network = None;
+            }
+            Act::Leave => self.go_from_others(),
+            Act::Team | Act::Begin if matches!(n.way, Some(Way::Together(_))) => {
+                self.act_together(act);
+            }
+            Act::Team => {
                 n.panel.open = false;
+                self.start = None;
                 let game = self.menu.game.clone();
                 self.come_in(Entry::Team, game);
             }
@@ -224,7 +321,14 @@ impl Game {
                 let ready = client.me().is_some_and(|p| p.ready);
                 client.ready(!ready);
             }
-            Act::Begin => n.party.as_mut()?.client.begin(),
+            Act::Begin => {
+                let p = n.party.as_mut()?;
+                // (Alone a match cannot be won, and is never over.)
+                match p.here() {
+                    0 | 1 => n.panel.said = "There is nobody to fight yet.".into(),
+                    _ => p.client.begin(),
+                }
+            }
             Act::Turn(by) => n.party.as_mut()?.turn_mission(by),
             Act::Copy(which) => {
                 let n = self.network.as_ref()?;
@@ -236,6 +340,58 @@ impl Game {
         None
     }
 
+    /// To a hub: this machine's own for what is chosen, or the one at the address.
+    fn seek(&mut self, host: bool) {
+        // (Pressed twice before there was an answer.)
+        if self.network.as_ref().is_none_or(|n| n.party.is_some()) {
+            return;
+        }
+        let copies = self.copies();
+        let Some(n) = &mut self.network else { return };
+        let typed = Typed {
+            name: n.panel.name.clone(),
+            address: n.panel.address.clone(),
+        };
+        if let Err(e) = typed.save() {
+            eprintln!("the name was not saved: {e}");
+        }
+        let played = Played {
+            revolt: n.panel.revolt,
+            together: n.panel.together,
+        };
+        let party = match host {
+            true => Party::host(&typed.name, played, copies, !n.closed),
+            false if typed.address.trim().is_empty() => {
+                Err("Type the address the host has sent you.".to_string())
+            }
+            false => {
+                n.panel.said = format!("Connecting to {}\u{2026}", typed.address.trim());
+                Ok(Party::join(&typed.address, &typed.name, copies))
+            }
+        };
+        match party {
+            Ok(party) => n.party = Some(party),
+            Err(why) => n.panel.said = why,
+        }
+    }
+
+    /// What there is to be told on the screens between missions: what one is there for, and how
+    /// one comes to the others.
+    fn errand(&self) -> Option<&'static str> {
+        self.network.as_ref()?.party.as_ref()?;
+        // (On the other screens it would lie over something, and says nothing new.)
+        Some(match (self.round(), self.menu.screen()) {
+            (Round::Match, Screen::Team) => "Equip your team, then ACCEPT.",
+            (Round::Host, Screen::MainMenu) => {
+                "Co-op: load or begin a campaign, then pick a mission.  Esc: the lobby"
+            }
+            (Round::Host, Screen::Brief | Screen::Team) => {
+                "Co-op: pick a mission, then ACCEPT the team."
+            }
+            _ => return None,
+        })
+    }
+
     /// The others looked after, whatever is on the screen. Whether there is
     /// anything new to draw.
     pub(super) fn network_turn(&mut self, clock: Clock) -> bool {
@@ -244,26 +400,23 @@ impl Game {
         };
         let was = (n.line.clone(), n.panel.said.clone());
         if let Some(why) = n.party.as_mut().and_then(Party::poll) {
-            n.party = None;
-            n.panel.said = why;
-            self.lost_together();
+            (n.party, n.panel.said) = (None, why);
         }
+        self.arrive();
         self.tell_together();
+        let errand = self.errand();
+        let waits = self.waits_together();
+        let debriefed = self.menu.screen() == Screen::Debrief;
         let Some(n) = &mut self.network else {
             return false;
         };
         n.line = match (&self.mission, n.panel.open) {
-            (Some(_), _) => n.party.as_mut().and_then(Party::line),
-            (None, false) => n.party.as_ref().and_then(Party::news),
-            (None, true) => None,
-        };
-        if let Some(words) = self.waits_together() {
-            if let Some(n) = &mut self.network {
-                n.line = Some(words);
+            (Some(_), _) => waits.or_else(|| n.party.as_mut().and_then(Party::line)),
+            (None, false) => {
+                let news = n.party.as_ref().and_then(Party::news);
+                news.or(errand.map(String::from))
             }
-        }
-        let Some(n) = &mut self.network else {
-            return false;
+            (None, true) => None,
         };
         let mut new = was != (n.line.clone(), n.panel.said.clone());
         let match_on = n.party.as_ref().and_then(|p| p.client.game.as_ref());
@@ -272,17 +425,20 @@ impl Game {
             // It is over without this player: too long away, or the hub is gone.
             self.network_home(Out::Dropped);
             new = true;
+        } else if n.way.is_some() && n.party.is_none() && self.mission.is_none() {
+            // (Told once the debriefing has been read.)
+            if n.panel.open || !debriefed {
+                self.go_from_others();
+                new = true;
+            }
         }
+        // (The lobby goes on by itself: pings, who comes and goes.)
+        let view = self.lobby().map(|l| l.1);
         let Some(n) = &mut self.network else {
             return new;
         };
-        // (The lobby goes on by itself: pings, who comes and goes.)
-        let view = n.panel.open.then(|| match &n.party {
-            Some(p) => p.view(n.colours),
-            None => View::Find { busy: false },
-        });
         if let Some(view) = &view {
-            n.panel.turned(view);
+            new |= n.panel.turned(view);
         }
         if view != n.shown {
             (n.shown, new) = (view, true);
@@ -299,8 +455,7 @@ impl Game {
     /// A match's mission from its beginning — or, the match being on, again,
     /// for its turns to be played anew.
     fn go_network(&mut self, clock: Clock) {
-        let whole = |n: &Net| matches!(n.way, Way::Together(_));
-        if self.network.as_deref().is_some_and(whole) {
+        if self.shared().is_some() {
             return self.go_together(clock);
         }
         let Some(n) = &mut self.network else { return };
@@ -358,7 +513,7 @@ impl Game {
         m.mouse = self.mouse;
         n.game = Some(game);
         n.panel.open = false;
-        self.loading = false;
+        (self.start, self.loading) = (None, false);
         self.mission = Some(m);
         self.paint();
     }
@@ -379,8 +534,7 @@ impl Game {
 
     /// From a match's mission to the debriefing.
     pub(super) fn network_home(&mut self, out: Out) {
-        let whole = |n: &Net| matches!(n.way, Way::Together(_));
-        if self.network.as_deref().is_some_and(whole) {
+        if self.shared().is_some() {
             return self.home_together(out);
         }
         let Some(mut m) = self.mission.take() else {
@@ -395,7 +549,7 @@ impl Game {
         game.from_network(&mut m.world, switches);
         if let Some(n) = &mut self.network {
             (n.game, n.line) = (None, None);
-            if let Way::Match { kept, .. } = &mut n.way {
+            if let Some(Way::Match(kept)) = &mut n.way {
                 game.put_by(kept);
             }
             if let Some(p) = &mut n.party {

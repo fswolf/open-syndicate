@@ -24,19 +24,16 @@ fn the_game_chosen_is_the_one_that_begins() {
         (Key::Right, Edition::Revolt),
     ] {
         let Some(mut g) = begun() else { return };
-        if !g.choosing() {
-            // Only one is there: it has begun, by its film.
-            assert!(g.intro.is_some() && g.revolt.is_none());
+        if g.revolt.is_none() && edition == Edition::Revolt {
             return;
         }
         // Nothing of the game's goes on behind it, however long it is up.
         turns(&mut g, 600);
         assert!(g.choosing() && g.intro.is_none() && !g.quit);
-        assert!(!g.open_network() && !g.open_together());
         g.start_key(key);
-        assert_eq!(chosen(&g.settings), edition);
+        assert_eq!(g.chosen(), edition);
         // Not written to the player's own settings from here.
-        g.play(chosen(&g.settings));
+        g.play(edition);
         assert_eq!(g.files.edition, edition);
         assert!(!g.choosing() && g.intro.is_some() && g.notice.is_none());
         g.key(0x39, true);
@@ -48,9 +45,6 @@ fn the_game_chosen_is_the_one_that_begins() {
 #[test]
 fn escape_on_it_is_the_way_out() {
     let Some(mut g) = begun() else { return };
-    if !g.choosing() {
-        return;
-    }
     turns(&mut g, 40);
     g.start_key(Key::Back);
     turns(&mut g, 31);
@@ -63,6 +57,23 @@ fn escape_on_it_is_the_way_out() {
 fn no_film_leads_to_the_title() {
     let Some(mut g) = begun() else { return };
     g.settings.intro = false;
-    g.play(Edition::Revolt);
+    g.play(Edition::Syndicate);
     assert!(g.intro.is_none() && !g.choosing() && g.notice.is_none());
+}
+
+/// The others are found over the screen, which is there again when that is left.
+#[test]
+fn it_leads_to_the_others() {
+    let Some(mut g) = begun() else { return };
+    g.start_key(Key::Down);
+    g.start_key(Key::Take);
+    turns(&mut g, 2);
+    assert!(g.choosing() && g.lobby().is_some());
+    assert_eq!(
+        g.lobby_key(syn_shell::lobby::Key::Back),
+        Some(syn_shell::lobby::Act::Close)
+    );
+    g.act(syn_shell::lobby::Act::Close);
+    turns(&mut g, 2);
+    assert!(g.choosing() && !g.networked() && g.intro.is_none());
 }

@@ -16,7 +16,7 @@ the original's files are included. Paths below are from the repository's root.
 * `crates/syn-menu` — the screens between missions (MAIN.EXE 0x37600): their page, sprites and words, the player of their animations, the loop with its ways in and out, the game carried between them, the main menu, the world map, the briefing, the team's screen, research, configure company, load and save, and the debriefing: the same byte for byte as the original's pages.
 * `crates/syn-mission` — a mission as MAIN.EXE's main loop runs it: begun from the team that was accepted, its passes, its keys, its 640 × 400 screen, its ways out. The game and the viewer both run missions through it.
 * `crates/syn-net` — a game for several over TCP/IP: the messages (`wire`, `message`), what the host's machine does without a socket or a clock in it (`hub`), the sockets round that (`serve`), asking the router to open the port (`door`), a player's end (`client`). The rules of a match are the engine's (`network`), and so are those of a campaign's mission played with one team (`together`); its loop `syn-mission`'s (`Others`), the lobby `syn-shell`'s (`lobby`), and how they come together `syn-game`'s (`game/network.rs`, `game/party.rs`; the campaign's `game/together.rs`, which sends it to the others as `syn-menu`'s `parcel` packs it). **Whatever changes what the engine makes of an order, or what is sent, puts `syn_net::PROTOCOL` up.**
-* `crates/syn-shell` — what the programs with a window share and the original has none of: sound out, scaling, settings, the options overlay, the lobby's, a question with a yes and a no (`ask`), and the screen one of the two games is chosen on (`start`).
+* `crates/syn-shell` — what the programs with a window share and the original has none of: sound out, scaling, settings, the options overlay, the lobby's, a question with a yes and a no (`ask`), and the screen the program begins with (`start`).
 * `crates/syn-game` — the game itself, `open-syndicate`: `cargo run --release -p syn-game`. Title, main menu, the world map (days go by, territories can be picked, the tax set), the briefing (INFO and ENHANCE bought, the little map), the team (agents picked, mods and equipment bought and sold), **and from the team into the mission**; its end is brought home (the roster, the money, the territory, the pictures for won and lost), then the debriefing (what the team shot, hit and killed; captured weapons handed to research) and the map again. In RESEARCH things are picked, begun and funded, and the work goes on by the hour, in missions too. Games are saved and loaded (LOAD AND SAVE GAME: click a line, type a name, SAVE), in files the original reads and writes too: they are in `~/.local/share/open-syndicate/saves`, and one of the original's (`SYND/SAVE/00.GAM` …) can be put there as it is. Saving costs a tenth of the money above 30,000, as it does there. CONFIGURE COMPANY has the player's colour and sign and the two names (OK settles a change, ACCEPT makes all of it yours, MENU forgets it). F12 for the options, F11 for the whole screen; Escape is the game's own way back.
 * `crates/syn-tools` — `syndump`, whose commands `main.rs` lists (no argument prints the list): the files as pictures (`export`), a mission run beside the original's (`mission`), single routines asked a question (`probe`), what lies about the missions (`campaign`), the screens between them (`menu`), the film (`intro`).
 * `crates/syn-viewer` — windowed browser for maps, animations and tiles (winit + softbuffer, Wayland/X11).
@@ -27,6 +27,7 @@ the original's files are included. Paths below are from the repository's root.
 export SYNDICATE_DATA=syndicate/SYNDICAT/DATA
 cargo test --release                       # validates decoders and engine against the real data
 SYNDICATE_REVOLT_DATA=.../DATADISK/DATA cargo test --release   # and those of American Revolt
+OPEN_SYNDICATE_WALK=100 OPEN_SYNDICATE_SEED=1 cargo test --release -p syn-game random_walk -- --ignored --nocapture   # two programs at random keys, alone and together, so many seconds
 SYNDICATE_REQUIRE_DATA=1 cargo test --release   # same, but fails instead of skipping if the data is not found
 cargo run --release --bin syndump -- map   "$SYNDICATE_DATA" MAP06.DAT HPAL02.DAT out/map06.png
 cargo run --release --bin syndump -- tiles "$SYNDICATE_DATA" HPAL01.DAT out/tiles.png
@@ -80,8 +81,8 @@ on so that its loudness can be heard. Mouse, or Tab / arrows / Enter.
   over the agent is seen (`open-syndicate` only). *Fire and blast glow* and *Persuadertron range* — see below (`open-syndicate` only). *Fullscreen.*
 * **Game** (`open-syndicate` only): *Language*; *Intro film*;
   *Smooth movement* and *Clearer font* — see below; *F10 quick exit* — off, `Game::key` lets no F10 through to the
-  mission or the screens; the lobbies of *Co-op* and *Multiplayer*.
-* Which of the two games is played is no option: where both are there it is chosen on a screen before
+  mission or the screens.
+* Which of the two games is played is no option, and nor are the others to play with: they are chosen on a screen before
   either begins (`syn_shell::start`, `syn-game`'s `game/front.rs`), as the original's SYND.EXE has it (RE-NOTES, "The
   choice of a game"). `campaign` in the settings' file is the one played last, lit first the next time.
 * The picture is scaled on the processor, shared over its cores: at 3840 × 2160 on two cores

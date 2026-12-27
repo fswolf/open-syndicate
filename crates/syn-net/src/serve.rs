@@ -2,8 +2,7 @@
 //! every connection, one reading and one writing, so that nobody's slow line
 //! holds up another's.
 
-use crate::hub::{Hub, Peer};
-use crate::message::Build;
+use crate::hub::{Hub, Offer, Peer};
 use crate::wire;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::{HashMap, HashSet};
@@ -66,12 +65,12 @@ fn listener(at: SocketAddr) -> io::Result<TcpListener> {
 impl Server {
     /// Listens at the port, for IPv4 and, where there is any, IPv6. (Port 0: any that is
     /// free.)
-    pub fn start(build: Build, mission: u16, port: u16) -> io::Result<Server> {
-        Server::start_at(build, mission, port, true)
+    pub fn start(offer: Offer, port: u16) -> io::Result<Server> {
+        Server::start_at(offer, port, true)
     }
 
     /// `open`: to others, too; or only to programs on this machine.
-    pub fn start_at(build: Build, mission: u16, port: u16, open: bool) -> io::Result<Server> {
+    pub fn start_at(offer: Offer, port: u16, open: bool) -> io::Result<Server> {
         let (four, six) = match open {
             true => (Ipv4Addr::UNSPECIFIED, Ipv6Addr::UNSPECIFIED),
             false => (Ipv4Addr::LOCALHOST, Ipv6Addr::LOCALHOST),
@@ -80,7 +79,7 @@ impl Server {
         let port = first.local_addr()?.port();
         let mut listeners = vec![first];
         listeners.extend(listener((six, port).into()));
-        let hub = Hub::new(build, mission, chance());
+        let hub = Hub::new(offer, chance());
         let token = hub.host_token();
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();

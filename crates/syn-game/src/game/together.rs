@@ -2,26 +2,37 @@
 //! the map, the briefing, the team, with the connection kept in the background. ACCEPT
 //! on the team's screen leads to the lobby, and from there all go into the
 //! mission. Everybody comes out of it to the same debriefing; the host's campaign goes
-//! on from there, and the others are back in the lobby, their own campaigns as they
-//! left them.
+//! on from there, and the others are back in the lobby.
 //!
 //! What a mission makes of several players is `syn_engine::together`'s.
 
-use super::network::{Net, Way};
+use super::network::Way;
 use super::*;
 use syn_engine::together::{Together, PLAYERS};
 use syn_menu::parcel;
 use syn_shell::lobby::Act;
 
 /// Of a campaign with others: what is kept beside it here.
-#[derive(Default)]
 pub struct Shared {
-    /// The player's own campaign, while another's is on.
-    mine: Option<Box<Campaign>>,
+    /// The campaign is this machine's.
+    pub(super) hosted: bool,
+    /// Another's campaign is on the screens here: its mission has been played along.
+    along: bool,
     /// The host has gone into the lobby by ACCEPT: the screens are left.
-    chosen: bool,
+    pub(super) chosen: bool,
     /// How the agents were dealt out at the last look.
     dealt: Option<Together>,
+}
+
+impl Shared {
+    pub(super) fn new(hosted: bool) -> Shared {
+        Shared {
+            hosted,
+            along: false,
+            chosen: false,
+            dealt: None,
+        }
+    }
 }
 
 fn list(agents: &[usize]) -> String {
@@ -49,61 +60,55 @@ fn hands(t: &Together, names: &[String]) -> String {
 impl Game {
     /// What the screens are for.
     pub(super) fn round(&self) -> Round {
-        let Some(n) = &self.network else {
-            return Round::Alone;
-        };
-        match (&n.way, &n.party) {
-            (Way::Match { .. }, _) => Round::Match,
-            (Way::Together(Shared { mine: Some(_), .. }), _) => Round::Guest,
-            (Way::Together(_), Some(p)) if p.hosts() => Round::Host,
-            _ => Round::Alone,
+        match self.network.as_ref().and_then(|n| n.way.as_ref()) {
+            None => Round::Alone,
+            Some(Way::Match(_)) => Round::Match,
+            Some(Way::Together(s)) if s.along => Round::Guest,
+            Some(Way::Together(s)) if s.hosted => Round::Host,
+            Some(Way::Together(_)) => Round::Alone,
         }
     }
 
-    /// The lobby is over the campaign's screens: their time stands still.
-    pub(super) fn held_up(&self) -> bool {
-        self.shared().is_some() && self.network.as_ref().is_some_and(|n| n.panel.open)
-    }
-
-    fn shared(&self) -> Option<&Shared> {
-        match &self.network.as_ref()?.way {
+    pub(super) fn shared(&self) -> Option<&Shared> {
+        match self.network.as_ref()?.way.as_ref()? {
             Way::Together(s) => Some(s),
             _ => None,
         }
     }
 
     fn shared_mut(&mut self) -> Option<&mut Shared> {
-        match &mut self.network.as_mut()?.way {
+        match self.network.as_mut()?.way.as_mut()? {
             Way::Together(s) => Some(s),
             _ => None,
         }
     }
 
-    /// From the options, on any screen between missions. Whether it could be.
-    pub fn open_together(&mut self) -> bool {
-        if self.mission.is_some() || self.intro.is_some() || self.loading || self.choosing() {
-            return false;
+    /// Escape on the main menu of the host's campaign: the lobby. (The original has no use for
+    /// it there.) Whether that was it.
+    pub(super) fn escape_to_lobby(&mut self) -> bool {
+        let there = self.round() == Round::Host
+            && self.mission.is_none()
+            && self.menu.screen() == Screen::MainMenu;
+        if there {
+            self.open_others();
         }
-        if self.network.is_none() {
-            let way = Way::Together(Shared::default());
-            self.network = Some(Box::new(Net::new(way, &self.files)));
-        }
-        let guest = self.round() == Round::Guest;
-        let Some(n) = &mut self.network else {
-            return false;
-        };
-        let open = matches!(n.way, Way::Together(_)) && !guest;
-        if open && !n.panel.open {
-            n.panel.show();
-        }
-        open
+        there
     }
 
-    /// The player's own campaign put on again, if another's is.
-    fn mine_again(&mut self) {
-        if let Some(mine) = self.shared_mut().and_then(|s| s.mine.take()) {
-            self.come_in(Entry::Back, *mine);
+    /// Another's campaign taken off a guest's screens.
+    fn along_no_more(&mut self) {
+        if let Some(s) = self.shared_mut() {
+            s.along = false;
         }
+        self.come_in(Entry::Back, Campaign::start_of(self.files.edition));
+    }
+
+    /// The team's screen as it was before ACCEPT.
+    pub(super) fn at_team_again(&mut self) {
+        let mut game = self.menu.game.clone();
+        // (ACCEPT has made the day's count a mission's: 0x1FF6A.)
+        game.calendar.count *= 3;
+        self.come_in(Entry::Team, game);
     }
 
     /// The host is back from the lobby at the team's screen, with nothing chosen.
@@ -115,10 +120,7 @@ impl Game {
         if let Some(p) = self.network.as_mut().and_then(|n| n.party.as_mut()) {
             p.client.campaign(0, Vec::new());
         }
-        let mut game = self.menu.game.clone();
-        // (ACCEPT has made the day's count a mission's: 0x1FF6A.)
-        game.calendar.count *= 3;
-        self.come_in(Entry::Team, game);
+        self.at_team_again();
     }
 
     /// The screens lead to the lobby: the host's from ACCEPT, a guest's from the
@@ -129,16 +131,15 @@ impl Game {
             return;
         }
         match self.round() {
-            Round::Guest => self.mine_again(),
+            Round::Guest => self.along_no_more(),
             _ => {
                 let game = &self.menu.game;
                 let (mission, all) = (game.mission, parcel::pack(game));
                 if let Some(s) = self.shared_mut() {
                     s.chosen = true;
                 }
-                match self.network.as_mut().and_then(|n| n.party.as_mut()) {
-                    Some(p) => p.client.campaign(mission, all),
-                    None => self.choose_again(),
+                if let Some(p) = self.network.as_mut().and_then(|n| n.party.as_mut()) {
+                    p.client.campaign(mission, all);
                 }
             }
         }
@@ -154,7 +155,7 @@ impl Game {
         match act {
             Act::Begin => {
                 let Some(p) = &mut n.party else { return };
-                let here = p.client.lobby.people.iter().filter(|p| p.here).count();
+                let here = p.here();
                 if here > team.min(PLAYERS) {
                     n.panel.said = format!(
                         "There are {here} of you: take an agent for each, {here} at least."
@@ -163,30 +164,14 @@ impl Game {
                     p.client.begin();
                 }
             }
-            Act::Leave if n.party.is_some() => {
-                n.party = None;
-                self.choose_again();
-            }
-            Act::Leave => self.network = None,
+            // To the campaign's screens: its main menu, if they have not been up yet.
             _ => {
                 n.panel.open = false;
+                if self.start.take().is_some() {
+                    self.back();
+                }
                 self.choose_again();
             }
-        }
-    }
-
-    /// The connection is gone for good.
-    pub(super) fn lost_together(&mut self) {
-        if self.shared().is_none() || self.mission.is_some() {
-            return;
-        }
-        self.choose_again();
-        // (A guest at the debriefing is told in the lobby after it.)
-        if self.round() == Round::Guest {
-            return;
-        }
-        if let Some(n) = self.network.as_mut().filter(|n| !n.panel.open) {
-            n.panel.show();
         }
     }
 
@@ -221,8 +206,7 @@ impl Game {
             Err(why) => {
                 n.panel.said = format!("The mission does not start: {why}.");
                 n.party = None;
-                self.choose_again();
-                return self.mine_again();
+                return;
             }
         };
         if let Some(c) = palette {
@@ -230,9 +214,9 @@ impl Game {
         }
         // The host's is on already.
         if you != 0 {
-            let own = std::mem::replace(&mut self.menu.game, game);
+            self.menu.game = game;
             if let Some(s) = self.shared_mut() {
-                s.mine.get_or_insert(Box::new(own));
+                s.along = true;
             }
         }
         if let Some(s) = self.shared_mut() {
@@ -301,7 +285,7 @@ impl Game {
                     a.silence();
                     a.tune(-1);
                 }
-                self.mine_again();
+                self.along_no_more();
                 if let Some(n) = &mut self.network {
                     n.panel.show();
                 }

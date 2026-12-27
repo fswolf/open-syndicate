@@ -9,7 +9,7 @@ const AT: Rect = Rect {
 };
 
 fn start() -> (Start, Settings) {
-    let mut start = Start::new(None);
+    let mut start = Start::new(None, true);
     while start.turn().0 {}
     assert_eq!(start.light, FULL);
     (start, Settings::default())
@@ -50,6 +50,7 @@ fn the_languages_are_a_row_further_down() {
     let (mut start, mut s) = start();
     start.key(Key::Right, &mut s);
     start.key(Key::Down, &mut s);
+    start.key(Key::Down, &mut s);
     let names = [(); 5].map(|_| {
         start.key(Key::Right, &mut s);
         s.language.label()
@@ -63,6 +64,7 @@ fn the_languages_are_a_row_further_down() {
         (s.language, s.campaign),
         (Language::Spanish, Campaign::Revolt)
     );
+    start.key(Key::Up, &mut s);
     start.key(Key::Up, &mut s);
     start.key(Key::Left, &mut s);
     assert_eq!(
@@ -94,7 +96,7 @@ fn the_mouse_lights_a_game_and_plays_it() {
         (226.0, 100.0, None),
         (200.0, 154.0, None),
     ] {
-        assert_eq!(game_at((x, y)), game, "{x} {y}");
+        assert_eq!(start.game_at((x, y)), game, "{x} {y}");
     }
     // A language is taken by a press, not by the way there.
     for (n, &(language, ..)) in Language::ALL.iter().enumerate() {
@@ -115,7 +117,7 @@ fn the_mouse_lights_a_game_and_plays_it() {
 
 #[test]
 fn the_picture_comes_and_goes_in_the_originals_33_steps() {
-    let mut start = Start::new(None);
+    let mut start = Start::new(None, true);
     let mut s = Settings::default();
     assert!(start.picture(&s).iter().all(|&c| c == 0));
     let turns = (0..100).take_while(|_| start.turn().0).count();
@@ -140,6 +142,55 @@ fn the_game_that_is_not_chosen_is_dark() {
     assert!(sum(&s, 200) > 2 * sum(&s, 100));
 }
 
+/// Between the games and the languages: neither game is lit, and the screen stays.
+#[test]
+fn the_others_are_gone_to_and_come_back_from() {
+    let (mut start, mut s) = start();
+    start.key(Key::Right, &mut s);
+    let lit = start.picture(&s);
+    start.key(Key::Down, &mut s);
+    start.key(Key::Left, &mut s);
+    assert_eq!((start.row, s.campaign), (Row::Others, Campaign::Revolt));
+    let dark = start.picture(&s);
+    let sum = |p: &[u32], x: usize| (p[100 * 320 + x] >> 8) & 0xFF;
+    assert!(sum(&lit, 200) > 2 * sum(&dark, 200));
+    assert_eq!(sum(&lit, 100), sum(&dark, 100));
+    start.key(Key::Take, &mut s);
+    assert_eq!(start.turn(), (true, Some(End::Others)));
+    assert_eq!((start.turn(), start.light), ((false, None), FULL));
+    // By the mouse.
+    start.key(Key::Up, &mut s);
+    start.moved(at(1.0, 1.0), AT, &mut s);
+    assert!(start.moved(at(150.0, 174.0), AT, &mut s));
+    assert_eq!(start.row, Row::Others);
+    assert!(start.press(at(150.0, 174.0), AT, &mut s));
+    assert_eq!(start.turn().1, Some(End::Others));
+    // Back over a game that is chosen again.
+    assert!(start.moved(at(200.0, 100.0), AT, &mut s));
+    assert_eq!(start.row, Row::Games);
+    start.key(Key::Take, &mut s);
+    assert_eq!(start.end, Some(End::Play));
+}
+
+#[test]
+fn one_game_is_alone_in_the_middle() {
+    let mut start = Start::new(None, false);
+    while start.turn().0 {}
+    // (*American Revolt* was played last, and is there no more.)
+    let mut s = Settings {
+        campaign: Campaign::Revolt,
+        ..Settings::default()
+    };
+    assert_eq!(start.game(&s), Campaign::Syndicate);
+    let green = |s: &Settings, x: usize| start.picture(s)[100 * 320 + x] >> 8 & 0xFF;
+    assert!(green(&s, 156) > 100 && green(&s, 100) < 60 && green(&s, 210) < 60);
+    start.key(Key::Right, &mut s);
+    assert_eq!(start.game(&s), Campaign::Syndicate);
+    assert_eq!(start.game_at((100.0, 100.0)), None);
+    start.press(at(156.0, 100.0), AT, &mut s);
+    assert_eq!(start.end, Some(End::Play));
+}
+
 /// The original's own files, in GOG's copy.
 #[test]
 fn the_originals_picture_is_the_one_it_shows() {
@@ -147,7 +198,7 @@ fn the_originals_picture_is_the_one_it_shows() {
     let Some(dir) = front else {
         return;
     };
-    let mut start = Start::new(Some(&dir));
+    let mut start = Start::new(Some(&dir), true);
     assert!(start.named);
     while start.turn().0 {}
     let mut s = Settings::default();
@@ -156,7 +207,7 @@ fn the_originals_picture_is_the_one_it_shows() {
         start.picture(&s)
     });
     // They differ in the two boxes alone, and dark is much less than half the light.
-    let game = |at: usize| game_at(((at % 320) as f32, (at / 320) as f32));
+    let game = |at: usize| start.game_at(((at % 320) as f32, (at / 320) as f32));
     let light = |n: usize, of: Option<Campaign>| -> u32 {
         let dots = both[n].iter().enumerate().filter(|d| game(d.0) == of);
         dots.map(|(_, c)| (c >> 16) + (c >> 8 & 0xFF) + (c & 0xFF))

@@ -2535,3 +2535,17 @@ Revolt*. With SYND.INF there (0x10168) it goes to 13 at once: the language and t
 `syn_shell::start` has it so, from the player's own files. Compared with the running original, the picture is the same in every dot,
 whichever is chosen. The port's own: the five languages under it, the mouse, the game played last lit at first, and two plain boxes for a
 copy that has *American Revolt* but not SYND.EXE's files.
+
+## The way to the others (after 0.7.2)
+
+No finding, a change of the port's. *American Revolt*'s MULTIPLAYER GAME leads to the team's screen, and ACCEPT there to where the others are
+looked for (AR 0x2A800); the port had it so too, with a line in the options for *Syndicate* and another for the campaign together. Nobody could
+tell from that who hosts and who joins. Now the others come first: from the start's screen, or by that line of the main menu, to *Host* or *Join*
+(`syn_shell::lobby`), then the lobby, and from there to the team or to the campaign's screens (`syn-game`'s `game/network.rs`, `game/together.rs`).
+
+What is played is the hub's to say (`syn_net::message::Played`, in the lobby since protocol 4): who joins says only which games there are on the
+machine, and has the hub's put on. What one had before is put on again afterwards (`Home`), but for the host of a campaign, who goes on
+with it alone.
+
+Who walks out of a match that is not decided still has COMPLETED in the debriefing, and the pictures of a mission won: that is the original's
+(AR 0x25010).

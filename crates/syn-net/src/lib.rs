@@ -19,8 +19,11 @@
 //!   mission (or another's, if they are playing together).
 //!
 //! A match is between companies; or all play a mission of the hub's own player's campaign
-//! together (`syn_engine::together`, `message::Build::together`). That campaign goes
+//! together (`syn_engine::together`, `message::Played::together`). That campaign goes
 //! to everyone with the beginning, as so many bytes: only the game knows what is in them.
+//!
+//! Which of the two games, and whether it is a match or a campaign, is the choice of the hub's
+//! own player. Who joins says what copies there are on the machine and is told what is played.
 //!
 //! The hub's own player is a client like all others, over the machine's own
 //! address, so there is one way through all of this.
@@ -40,7 +43,7 @@ mod wire;
 
 /// Goes up with anything that makes two builds not play together: what is
 /// sent, or what the engine makes of an order.
-pub const PROTOCOL: u16 = 3;
+pub const PROTOCOL: u16 = 4;
 
 /// The port when none is named.
 pub const PORT: u16 = 19930;

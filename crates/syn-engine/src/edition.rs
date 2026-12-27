@@ -23,6 +23,14 @@ pub const AIR_RAID: u8 = 0x02;
 pub const CLONE_SHIELD: u8 = 0x0D;
 
 impl Edition {
+    /// `revolt`'s other way round.
+    pub fn of(revolt: bool) -> Edition {
+        match revolt {
+            true => Edition::Revolt,
+            false => Edition::Syndicate,
+        }
+    }
+
     /// Whose files a DATA directory has.
     pub fn in_dir(dir: &std::path::Path) -> Edition {
         match syn_formats::find::is_revolt(dir) {

@@ -4,8 +4,8 @@
 
 use crate::address;
 use crate::hub::GRACE;
-use crate::message::{Begin, Build, Down, Hello, Lobby, No, Someone, Up};
-use crate::wire;
+use crate::message::{Begin, Copies, Down, Hello, Lobby, No, Someone, Up};
+use crate::{wire, PROTOCOL};
 use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::thread;
@@ -60,6 +60,8 @@ enum Net {
 pub struct Client {
     to: String,
     hello: Hello,
+    /// The agents to play with, once they have been said.
+    company: Option<Company>,
     pub status: Status,
     pub lobby: Lobby,
     pub game: Option<Game>,
@@ -155,11 +157,15 @@ fn writer(stream: TcpStream) -> Sender<Up> {
 
 impl Client {
     /// `token`: a hub's own player's (`serve::Server::token`), or 0.
-    pub fn join(to: &str, build: Build, name: &str, company: Company, token: u64) -> Client {
+    ///
+    /// What is played is the hub's to say: it is in the lobby once this player is in. `company`
+    /// is then to be told, without which nothing begins.
+    pub fn join(to: &str, version: &str, copies: Copies, name: &str, token: u64) -> Client {
         let hello = Hello {
-            build,
+            protocol: PROTOCOL,
+            version: version.to_string(),
+            copies,
             name: name.to_string(),
-            company,
             token,
             have: 0,
         };
@@ -167,6 +173,7 @@ impl Client {
             to: to.to_string(),
             from: dial(to.to_string(), hello.clone()),
             hello,
+            company: None,
             status: Status::Joining,
             lobby: Lobby::default(),
             game: None,
@@ -208,7 +215,7 @@ impl Client {
         self.say(Up::Begin);
     }
     pub fn company(&mut self, company: Company) {
-        self.hello.company = company.clone();
+        self.company = Some(company.clone());
         self.say(Up::Company(Box::new(company)));
     }
 
@@ -327,6 +334,10 @@ impl Client {
                 self.hello.token = token;
                 (self.name, self.lobby) = (name, lobby);
                 (self.status, self.away) = (Status::In, None);
+                // (Come back too late one is somebody new there.)
+                if let Some(company) = self.company.clone() {
+                    self.say(Up::Company(Box::new(company)));
+                }
                 // The match went on too long without.
                 if self.me().is_some_and(|p| p.playing.is_none()) {
                     self.game = None;
@@ -376,18 +387,7 @@ mod tests {
     /// A thread that ends (or was never made) without a word is a connection lost.
     #[test]
     fn a_silent_end_is_not_waited_for() {
-        let build = Build {
-            protocol: crate::PROTOCOL,
-            version: "1".into(),
-            revolt: false,
-            together: false,
-            data: 1,
-        };
-        let company = Company {
-            roster: syn_engine::newgame::NewGame::first().rosters[0],
-            money: 0,
-        };
-        let mut c = Client::join("127.0.0.1:1", build, "x", company, 0);
+        let mut c = Client::join("127.0.0.1:1", "1", Copies::default(), "x", 0);
         c.from = channel().1;
         c.poll();
         assert_eq!(c.status, Status::Out(Why::Lost));

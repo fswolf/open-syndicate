@@ -1,16 +1,17 @@
-//! The screen the program begins with where both games are there: one box for *Syndicate*, one
-//! for *American Revolt*, and under them the language.
+//! The screen the program begins with: one box for *Syndicate*, one for *American Revolt* if that
+//! is there, under them the way to play with others, and the language.
 //!
 //! The picture is the one the original's CD has for it, where the player's copy has that:
 //! DATA/SELECT.DAT, shown by SYND.EXE (0x10ECE), which starts the MAIN.EXE of the one chosen. The
 //! box that is not chosen is darkened as there (0x10F74): its dots looked up in LIGHT.DAT. So are
 //! the keys (left, right, Enter; Escape is out) and the picture's coming and going. A copy
-//! without those files gets two plain boxes in the same places.
+//! without those files gets plain boxes in the same places, and one with *Syndicate* alone, for
+//! which there was no such screen, a box in the middle.
 //!
-//! The port's own are the languages, all five on this one screen — the original asked for one of
+//! The port's own are the way to the others, the languages, all five on this one screen — the original asked for one of
 //! four, by its flag, when it was first started — and the mouse, which it had no use for here.
 
-use crate::options::{colour, Key};
+use crate::options::{colour, round_box, Key, R};
 use crate::scale::Rect;
 use crate::settings::{Campaign, Choice, Language, Settings};
 use crate::text::{mix, Font};
@@ -24,6 +25,10 @@ const BOXES: [(Campaign, Box); 2] = [
     (Campaign::Syndicate, ((85, 62), (151, 153))),
     (Campaign::Revolt, ((159, 62), (225, 153))),
 ];
+/// The one there is without *American Revolt*.
+const ALONE: [(Campaign, Box); 1] = [(Campaign::Syndicate, ((123, 62), (189, 153)))];
+/// Under the panel they are on: "Multiplayer".
+const OTHERS: Box = ((107, 168), (205, 180));
 type Box = ((usize, usize), (usize, usize));
 /// The row of LIGHT.DAT's 32, from dark to light, that darkens.
 const DARK: usize = 12;
@@ -42,6 +47,8 @@ const WIDE: f32 = 54.0;
 pub enum End {
     /// The game that is chosen.
     Play,
+    /// To play with others. (The screen stays.)
+    Others,
     /// Back to DOS.
     Quit,
 }
@@ -74,8 +81,8 @@ impl Art {
         })
     }
 
-    /// Two plain boxes on a panel.
-    fn plain() -> Art {
+    /// Plain boxes on a panel.
+    fn plain(boxes: &[(Campaign, Box)]) -> Art {
         let mut colours = [[0; 3]; 256];
         // The ground, the panel, the boxes from their top to their bottom, and those dark.
         (colours[1], colours[2], colours[3]) = ([3, 3, 5], [32, 8, 7], [44, 12, 12]);
@@ -95,7 +102,7 @@ impl Art {
         fill(((0, 34), (319, 183)), &|_| 1);
         fill(((52, 53), (261, 166)), &|_| 3);
         fill(((54, 55), (259, 164)), &|_| 2);
-        for (_, at) in BOXES {
+        for &(_, at) in boxes {
             fill(at, &|y| 16 + (y * 32 / 92) as u8);
         }
         Art {
@@ -110,6 +117,7 @@ impl Art {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
     Games,
+    Others,
     Languages,
 }
 
@@ -117,6 +125,8 @@ pub struct Start {
     art: Art,
     /// The picture is the original's, with the games' names in it.
     named: bool,
+    /// The games there are to choose from.
+    boxes: &'static [(Campaign, Box)],
     row: Row,
     light: u8,
     /// It has been left: the picture goes, and then that is what is wanted.
@@ -137,11 +147,8 @@ fn within(at: (f32, f32), rect: Rect) -> (f32, f32) {
     )
 }
 
-fn game_at((x, y): (f32, f32)) -> Option<Campaign> {
-    let has = |((x0, y0), (x1, y1)): Box| {
-        (x0 as f32..x1 as f32 + 1.0).contains(&x) && (y0 as f32..y1 as f32 + 1.0).contains(&y)
-    };
-    BOXES.iter().find(|b| has(b.1)).map(|b| b.0)
+fn has(((x0, y0), (x1, y1)): Box, (x, y): (f32, f32)) -> bool {
+    (x0 as f32..x1 as f32 + 1.0).contains(&x) && (y0 as f32..y1 as f32 + 1.0).contains(&y)
 }
 
 fn language_at((x, y): (f32, f32)) -> Option<Language> {
@@ -154,15 +161,19 @@ fn language_at((x, y): (f32, f32)) -> Option<Language> {
 
 impl Start {
     /// `front`: the DATA directory of the original's own such screen, if there is one.
-    pub fn new(front: Option<&Path>) -> Start {
-        let art = front.and_then(|dir| {
+    /// `both`: *American Revolt* is there, too.
+    pub fn new(front: Option<&Path>, both: bool) -> Start {
+        let boxes: &[_] = if both { &BOXES } else { &ALONE };
+        // (It shows both.)
+        let art = front.filter(|_| both).and_then(|dir| {
             let art = Art::load(dir);
             art.map_err(|e| eprintln!("no picture to choose a game by: {}: {e}", dir.display()))
                 .ok()
         });
         Start {
             named: art.is_some(),
-            art: art.unwrap_or_else(Art::plain),
+            art: art.unwrap_or_else(|| Art::plain(boxes)),
+            boxes,
             row: Row::Games,
             light: 0,
             end: None,
@@ -171,9 +182,24 @@ impl Start {
         }
     }
 
-    /// A turn, 70 to the second: whether there is something new to see, and what is wanted
-    /// once the picture is gone.
+    /// The game that is chosen, of those there are.
+    pub fn game(&self, s: &Settings) -> Campaign {
+        match self.boxes {
+            [one] => one.0,
+            _ => s.campaign,
+        }
+    }
+
+    fn game_at(&self, at: (f32, f32)) -> Option<Campaign> {
+        self.boxes.iter().find(|b| has(b.1, at)).map(|b| b.0)
+    }
+
+    /// A turn, 70 to the second: whether there is something new to see, and what is wanted —
+    /// but for the others once the picture is gone.
     pub fn turn(&mut self) -> (bool, Option<End>) {
+        if self.end == Some(End::Others) {
+            return (true, self.end.take());
+        }
         let before = self.light;
         self.light = match self.end {
             None => (before + FADE).min(FULL),
@@ -195,7 +221,9 @@ impl Start {
             .map(|n| seen.rgb8(n).iter().fold(0, |all, &v| all << 8 | v as u32))
             .collect();
         let mut out: Vec<u32> = self.art.dots.iter().map(|&d| seen[d as usize]).collect();
-        for (_, ((x0, y0), (x1, y1))) in BOXES.iter().filter(|b| b.0 != s.campaign) {
+        // (With the others chosen neither game is.)
+        let on = (self.row != Row::Others).then(|| self.game(s));
+        for (_, ((x0, y0), (x1, y1))) in self.boxes.iter().filter(|b| Some(b.0) != on) {
             for y in *y0..=*y1 {
                 for at in y * PAGE.0 + x0..=y * PAGE.0 + x1 {
                     out[at] = seen[self.art.dark[self.art.dots[at] as usize] as usize];
@@ -211,14 +239,22 @@ impl Start {
             return false;
         }
         match (key, self.row) {
+            (Key::Take, Row::Others) => self.end = Some(End::Others),
             (Key::Take, _) => self.end = Some(End::Play),
             (Key::Back, _) => self.end = Some(End::Quit),
+            (Key::Left | Key::Right, Row::Others) => {}
+            (Key::Left | Key::Right, Row::Games) if self.boxes.len() == 1 => {}
             (Key::Left, Row::Games) => s.campaign = Campaign::Syndicate,
             (Key::Right, Row::Games) => s.campaign = Campaign::Revolt,
             (Key::Left, Row::Languages) => s.language = s.language.step(-1),
             (Key::Right, Row::Languages) => s.language = s.language.step(1),
-            (Key::Up, _) | (Key::Turn, Row::Languages) => self.row = Row::Games,
-            (Key::Down, _) | (Key::Turn, Row::Games) => self.row = Row::Languages,
+            (Key::Up, Row::Games | Row::Others) | (Key::Turn, Row::Languages) => {
+                self.row = Row::Games;
+            }
+            (Key::Down | Key::Turn, Row::Games) | (Key::Up, Row::Languages) => {
+                self.row = Row::Others;
+            }
+            (Key::Down, _) | (Key::Turn, Row::Others) => self.row = Row::Languages,
         }
         true
     }
@@ -231,19 +267,26 @@ impl Start {
             return false;
         }
         let at = within(at, rect);
-        let (was, over) = (s.campaign, language_at(at));
-        s.campaign = game_at(at).unwrap_or(was);
-        std::mem::replace(&mut self.over, over) != over || s.campaign != was
+        let (was, over) = ((s.campaign, self.row), language_at(at));
+        if let Some(game) = self.game_at(at) {
+            (s.campaign, self.row) = (game, Row::Games);
+        } else if has(OTHERS, at) {
+            self.row = Row::Others;
+        }
+        std::mem::replace(&mut self.over, over) != over || (s.campaign, self.row) != was
     }
 
-    /// The left button went down: on a game it is played, on a language that is spoken.
+    /// The left button went down: on a game it is played, on a language that is spoken; or the
+    /// others are gone to.
     pub fn press(&mut self, at: (f32, f32), rect: Rect, s: &mut Settings) -> bool {
         if self.end.is_some() {
             return false;
         }
         let at = within(at, rect);
-        if let Some(game) = game_at(at) {
-            (s.campaign, self.end) = (game, Some(End::Play));
+        if let Some(game) = self.game_at(at) {
+            (s.campaign, self.row, self.end) = (game, Row::Games, Some(End::Play));
+        } else if has(OTHERS, at) {
+            (self.row, self.end) = (Row::Others, Some(End::Others));
         } else if let Some(language) = language_at(at) {
             s.language = language;
         } else {
@@ -252,8 +295,8 @@ impl Start {
         true
     }
 
-    /// What is laid over the picture in the window's own detail: the languages, and the games'
-    /// names if the picture is without.
+    /// What is laid over the picture in the window's own detail: the way to the others, the
+    /// languages, and the games' names if the picture is without.
     pub fn draw(&self, buf: &mut [u32], win: usize, rect: Rect, s: &Settings, font: &Font) {
         if win == 0 {
             return;
@@ -271,9 +314,26 @@ impl Start {
             font.write(buf, win, at, px, light(c), words);
             (at.0, at.1, font.width(words, px))
         };
+        let ((x0, y0), (x1, y1)) = OTHERS;
+        let place = R {
+            x: rect.x as f32 + x0 as f32 * across,
+            y: rect.y as f32 + y0 as f32 * down,
+            w: (x1 + 1 - x0) as f32 * across,
+            h: (y1 + 1 - y0) as f32 * down,
+        };
+        // (In the panel's red.)
+        let (edge, ground, c) = match self.row == Row::Others {
+            true => (0xFF7A6E, 0xB8302A, colour::TEXT),
+            false => (0x86241C, 0x3A100D, colour::DIM),
+        };
+        round_box(buf, win, place, 2.0 * unit, light(edge));
+        let within = place.wider(-0.7 * unit);
+        round_box(buf, win, within, 1.5 * unit, light(ground));
+        let at = ((x0 + x1 + 1) as f32 / 2.0, (y0 + y1 + 1) as f32 / 2.0);
+        middle(buf, at, 8.0, c, "Multiplayer");
         if !self.named {
-            for (game, ((x0, y0), (x1, _))) in BOXES {
-                let c = match game == s.campaign {
+            for &(game, ((x0, y0), (x1, _))) in self.boxes {
+                let c = match game == self.game(s) && self.row != Row::Others {
                     true => colour::TEXT,
                     false => colour::DIM,
                 };
@@ -299,7 +359,7 @@ impl Start {
             // The one that is spoken is underlined, in the lighter colour while the keys are its.
             let c = match self.row {
                 Row::Languages => colour::ACCENT,
-                Row::Games => colour::DIM,
+                Row::Games | Row::Others => colour::DIM,
             };
             let from = (base + 2.0 * unit) as usize;
             for y in from..from + (0.8 * unit).max(1.0) as usize {

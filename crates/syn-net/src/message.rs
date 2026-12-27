@@ -5,26 +5,41 @@ use syn_engine::network::{Company, Event, Sent, Turn, PLAYERS};
 use syn_engine::newgame::Recruit;
 use syn_engine::orders::Order;
 
-/// What a program says of itself, for the hub to see that the two can play
-/// together: the same build of the engine, the same game's data.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Build {
-    pub protocol: u16,
-    /// The program's version, to be shown.
-    pub version: String,
+/// What is played: the hub's own player has chosen it, and the others learn it here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Played {
     /// *American Revolt*.
     pub revolt: bool,
     /// A campaign played together, not a match.
     pub together: bool,
-    /// Made of the files a mission is read from (`syn_mission::Files`).
-    pub data: u64,
 }
 
+/// The games there are on a machine: for each a number made of the files a mission is read
+/// from (`syn_mission::Files`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Copies {
+    pub syndicate: Option<u64>,
+    pub revolt: Option<u64>,
+}
+
+impl Copies {
+    pub fn of(&self, revolt: bool) -> Option<u64> {
+        match revolt {
+            false => self.syndicate,
+            true => self.revolt,
+        }
+    }
+}
+
+/// What a program says of itself, for the hub to see that the two can play
+/// together: the same build of the engine, the same data of the game that is played.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hello {
-    pub build: Build,
+    pub protocol: u16,
+    /// The program's version, to be shown.
+    pub version: String,
+    pub copies: Copies,
     pub name: String,
-    pub company: Company,
     /// What the hub gave when it was first joined, to come back; the hub's own
     /// player has its first from the hub itself. 0: none.
     pub token: u64,
@@ -49,6 +64,7 @@ pub struct Someone {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Lobby {
+    pub played: Played,
     pub people: Vec<Someone>,
     /// The mission chosen; 0: none yet.
     pub mission: u16,
@@ -80,7 +96,7 @@ pub struct Begin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Up {
     Hello(Box<Hello>),
-    /// The agents to play with have changed.
+    /// The agents to play with: once it is known what is played, and whenever they have changed.
     Company(Box<Company>),
     Ready(bool),
     /// The hub's own player only: the mission; that with the campaign it is of; and to
@@ -115,14 +131,12 @@ pub enum No {
     Full,
     /// Another version: the hub's.
     Version(String),
-    /// The hub plays the other game.
-    Campaign {
+    /// The hub plays the game that is not there.
+    Without {
         revolt: bool,
     },
     /// The mission files are not the same.
     Data,
-    /// The hub's is a campaign played together, or is not.
-    Together(bool),
     /// The mission did not come out the same as the others' however often it
     /// was played again.
     Astray,
@@ -203,7 +217,20 @@ fn sent(g: &mut Get) -> Result<Sent, Garbled> {
     })
 }
 
+fn put_copy(p: &mut Put, copy: Option<u64>) {
+    p.u8(copy.is_some() as u8);
+    p.u64(copy.unwrap_or(0));
+}
+
+fn copy(g: &mut Get) -> Result<Option<u64>, Garbled> {
+    let there = g.flag()?;
+    let data = g.u64()?;
+    Ok(there.then_some(data))
+}
+
 fn put_lobby(p: &mut Put, l: &Lobby) {
+    p.u8(l.played.revolt as u8);
+    p.u8(l.played.together as u8);
     p.u16(l.mission);
     p.u8(l.on as u8);
     p.u8(l.people.len() as u8);
@@ -218,6 +245,10 @@ fn put_lobby(p: &mut Put, l: &Lobby) {
 }
 
 fn lobby(g: &mut Get) -> Result<Lobby, Garbled> {
+    let played = Played {
+        revolt: g.flag()?,
+        together: g.flag()?,
+    };
     let (mission, on) = (g.u16()?, g.flag()?);
     let mut people = Vec::new();
     for _ in 0..g.count(PLAYERS)? {
@@ -235,6 +266,7 @@ fn lobby(g: &mut Get) -> Result<Lobby, Garbled> {
         });
     }
     Ok(Lobby {
+        played,
         people,
         mission,
         on,
@@ -293,13 +325,11 @@ impl Up {
                 p.u8(0);
                 // First of all, and always so: another version says so too.
                 p.bytes(b"OSYN");
-                p.u16(h.build.protocol);
-                p.words(&h.build.version);
-                p.u8(h.build.revolt as u8);
-                p.u8(h.build.together as u8);
-                p.u64(h.build.data);
+                p.u16(h.protocol);
+                p.words(&h.version);
+                put_copy(&mut p, h.copies.syndicate);
+                put_copy(&mut p, h.copies.revolt);
                 p.words(&h.name);
-                put_company(&mut p, &h.company);
                 p.u64(h.token);
                 p.u32(h.have);
             }
@@ -366,15 +396,13 @@ impl Up {
                     return Err(Garbled);
                 }
                 Up::Hello(Box::new(Hello {
-                    build: Build {
-                        protocol: g.u16()?,
-                        version: g.words()?,
-                        revolt: g.flag()?,
-                        together: g.flag()?,
-                        data: g.u64()?,
+                    protocol: g.u16()?,
+                    version: g.words()?,
+                    copies: Copies {
+                        syndicate: copy(&mut g)?,
+                        revolt: copy(&mut g)?,
                     },
                     name: g.words()?,
-                    company: company(&mut g)?,
                     token: g.u64()?,
                     have: g.u32()?,
                 }))
@@ -420,7 +448,7 @@ impl Down {
                         p.u8(1);
                         p.words(v);
                     }
-                    No::Campaign { revolt } => {
+                    No::Without { revolt } => {
                         p.u8(2);
                         p.u8(*revolt as u8);
                     }
@@ -428,10 +456,6 @@ impl Down {
                     No::Astray => p.u8(4),
                     No::Garbled => p.u8(5),
                     No::Closed => p.u8(6),
-                    No::Together(t) => {
-                        p.u8(7);
-                        p.u8(*t as u8);
-                    }
                 }
             }
             Down::Welcome { token, name, lobby } => {
@@ -481,12 +505,11 @@ impl Down {
             0 => Down::No(match g.u8()? {
                 0 => No::Full,
                 1 => No::Version(g.words()?),
-                2 => No::Campaign { revolt: g.flag()? },
+                2 => No::Without { revolt: g.flag()? },
                 3 => No::Data,
                 4 => No::Astray,
                 5 => No::Garbled,
                 6 => No::Closed,
-                7 => No::Together(g.flag()?),
                 _ => return Err(Garbled),
             }),
             1 => Down::Welcome {
@@ -555,15 +578,13 @@ mod tests {
     pub(crate) fn ups() -> Vec<Up> {
         vec![
             Up::Hello(Box::new(Hello {
-                build: Build {
-                    protocol: crate::PROTOCOL,
-                    version: "0.1.0".into(),
-                    revolt: true,
-                    together: true,
-                    data: 5,
+                protocol: crate::PROTOCOL,
+                version: "0.1.0".into(),
+                copies: Copies {
+                    syndicate: None,
+                    revolt: Some(5),
                 },
                 name: "Ryan".into(),
-                company: some_company(),
                 token: 9,
                 have: 4,
             })),
@@ -591,6 +612,10 @@ mod tests {
 
     fn downs() -> Vec<Down> {
         let lobby = Lobby {
+            played: Played {
+                revolt: true,
+                together: false,
+            },
             people: vec![Someone {
                 name: "Ann".into(),
                 host: true,
@@ -632,12 +657,11 @@ mod tests {
         let why = [
             No::Full,
             No::Version("2".into()),
-            No::Campaign { revolt: true },
+            No::Without { revolt: true },
             No::Data,
             No::Astray,
             No::Garbled,
             No::Closed,
-            No::Together(true),
         ];
         all.extend(why.map(Down::No));
         all

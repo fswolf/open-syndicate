@@ -1,16 +1,17 @@
 use super::*;
+use crate::message::Copies;
+use crate::PROTOCOL;
 use syn_engine::newgame::Recruit;
 use syn_engine::orders::Order;
 
 const HOST: Peer = 1;
 
-fn build() -> Build {
-    Build {
-        protocol: PROTOCOL,
+fn offer() -> Offer {
+    Offer {
         version: "1".into(),
-        revolt: false,
-        together: false,
+        played: Played::default(),
         data: 7,
+        mission: 90,
     }
 }
 
@@ -19,17 +20,14 @@ fn ms(n: u64) -> Duration {
 }
 
 fn hello(name: &str, token: u64, have: u32) -> Up {
-    hello_of(build(), name, token, have)
-}
-
-fn hello_of(build: Build, name: &str, token: u64, have: u32) -> Up {
     Up::Hello(Box::new(Hello {
-        build,
-        name: name.into(),
-        company: Company {
-            roster: [Recruit::NOBODY; 18],
-            money: 1,
+        protocol: PROTOCOL,
+        version: "1".into(),
+        copies: Copies {
+            syndicate: Some(7),
+            revolt: Some(8),
         },
+        name: name.into(),
         token,
         have,
     }))
@@ -47,13 +45,27 @@ fn order(code: u8, a: u16) -> Sent {
     }
 }
 
+/// Somebody new comes, and says with what agents.
+fn come(h: &mut Hub, peer: Peer, name: &str, token: u64) {
+    h.heard(peer, &hello(name, token, 0).bytes(), ms(0));
+    armed(h, peer);
+}
+
+fn armed(h: &mut Hub, peer: Peer) {
+    let company = Company {
+        roster: [Recruit::NOBODY; 18],
+        money: 1,
+    };
+    h.heard(peer, &Up::Company(Box::new(company)).bytes(), ms(0));
+}
+
 /// A hub with its own player and so many others in the lobby.
 fn with(others: u64) -> Hub {
-    let mut h = Hub::new(build(), 90, 5);
+    let mut h = Hub::new(offer(), 5);
     let host = h.host_token();
-    h.heard(HOST, &hello("Host", host, 0).bytes(), ms(0));
+    come(&mut h, HOST, "Host", host);
     for n in 0..others {
-        h.heard(2 + n, &hello("Guest", 0, 0).bytes(), ms(0));
+        come(&mut h, 2 + n, "Guest", 0);
     }
     h
 }
@@ -136,18 +148,21 @@ fn who_cannot_play_along_is_told_why() {
     };
     assert_eq!(why(&mut h, 20, other(|_| ())), No::Full);
     assert_eq!(
-        why(&mut h, 21, other(|h| h.build.version = "2".into())),
+        why(&mut h, 21, other(|h| h.version = "2".into())),
         No::Version("1".into())
     );
     assert_eq!(
-        why(&mut h, 22, other(|h| h.build.protocol += 1)),
+        why(&mut h, 22, other(|h| h.protocol += 1)),
         No::Version("1".into())
     );
     assert_eq!(
-        why(&mut h, 23, other(|h| h.build.revolt = true)),
-        No::Campaign { revolt: false }
+        why(&mut h, 23, other(|h| h.copies.syndicate = None)),
+        No::Without { revolt: false }
     );
-    assert_eq!(why(&mut h, 24, other(|h| h.build.data = 0)), No::Data);
+    assert_eq!(
+        why(&mut h, 24, other(|h| h.copies.syndicate = Some(8))),
+        No::Data
+    );
     assert_eq!(why(&mut h, 25, b"GET /".to_vec()), No::Garbled);
     assert_eq!(why(&mut h, 26, Up::Begin.bytes()), No::Garbled);
 }
@@ -356,25 +371,24 @@ fn a_match_over_leads_back_to_the_lobby_and_another() {
 
 /// A hub for a campaign, with its own player and so many others.
 fn together(others: u64) -> Hub {
-    let build = Build {
-        together: true,
-        ..build()
-    };
-    let mut h = Hub::new(build.clone(), 0, 5);
-    // (Somebody quicker than the hub's own player.)
-    h.heard(2, &hello_of(build.clone(), "Guest", 0, 0).bytes(), ms(0));
-    let host = h.host_token();
-    h.heard(
-        HOST,
-        &hello_of(build.clone(), "Host", host, 0).bytes(),
-        ms(0),
+    let mut h = Hub::new(
+        Offer {
+            played: Played {
+                revolt: true,
+                together: true,
+            },
+            data: 8,
+            mission: 0,
+            ..offer()
+        },
+        5,
     );
+    // (Somebody quicker than the hub's own player.)
+    come(&mut h, 2, "Guest", 0);
+    let host = h.host_token();
+    come(&mut h, HOST, "Host", host);
     for n in 1..others {
-        h.heard(
-            2 + n,
-            &hello_of(build.clone(), "Guest", 0, 0).bytes(),
-            ms(0),
-        );
+        come(&mut h, 2 + n, "Guest", 0);
     }
     h
 }
@@ -435,20 +449,48 @@ fn a_mission_taken_back_is_not_begun() {
 }
 
 #[test]
-fn a_campaign_is_for_four_who_came_for_it() {
+fn a_campaign_is_for_four() {
     let mut h = together(3);
     h.take();
-    let is = |h: &mut Hub, build: Build| {
-        h.heard(9, &hello_of(build, "Late", 0, 0).bytes(), ms(1));
-        sent_to(h, 9)
-    };
-    let theirs = Build {
-        together: true,
-        ..build()
-    };
-    assert_eq!(is(&mut h, theirs.clone()), [Down::No(No::Full)]);
-    assert_eq!(is(&mut h, build()), [Down::No(No::Together(true))]);
-    assert_eq!(is(&mut with(0), theirs), [Down::No(No::Together(false))]);
+    h.heard(9, &hello("Late", 0, 0).bytes(), ms(1));
+    assert_eq!(sent_to(&mut h, 9), [Down::No(No::Full)]);
+}
+
+/// Who comes has no need to know: it is in the welcome.
+#[test]
+fn what_is_played_is_told() {
+    for (mut h, revolt, together) in [(with(0), false, false), (together(1), true, true)] {
+        h.take();
+        h.heard(9, &hello("Late", 0, 0).bytes(), ms(1));
+        let downs = sent_to(&mut h, 9);
+        let Some(Down::Welcome { lobby, .. }) = downs.first() else {
+            panic!("{downs:?}")
+        };
+        assert_eq!(lobby.played, Played { revolt, together });
+    }
+}
+
+/// Let in, and not yet said with what agents: nothing begins without them.
+#[test]
+fn nobody_is_taken_along_without_agents() {
+    let mut h = with(1);
+    h.heard(9, &hello("Late", 0, 0).bytes(), ms(1));
+    h.heard(HOST, &Up::Begin.bytes(), ms(1));
+    assert!(h.playing.is_none());
+    armed(&mut h, 9);
+    // Begin has been pressed: once is enough.
+    h.tick(ms(50));
+    let m = h.playing.as_ref().unwrap();
+    assert_eq!((m.begin.names.len(), m.begin.companies.len()), (3, 3));
+    // Nobody waits for ever.
+    let mut h = with(1);
+    h.heard(9, &hello("Mute", 0, 0).bytes(), ms(0));
+    h.heard(HOST, &Up::Begin.bytes(), ms(1));
+    h.tick(ms(1900));
+    assert!(h.playing.is_none());
+    h.tick(ms(2100));
+    assert_eq!(h.playing.as_ref().unwrap().begin.names, ["Host", "Guest"]);
+    assert!(sent_to(&mut h, 9).contains(&Down::No(No::Garbled)));
 }
 
 /// Order 2, that one has seen enough, is only for a campaign.

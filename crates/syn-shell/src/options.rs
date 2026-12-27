@@ -68,9 +68,6 @@ pub enum Item {
     Smooth,
     ClearFont,
     QuickExit,
-    /// Not settings: the ways to a match with others and to a campaign with them.
-    Others,
-    Together,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,8 +75,6 @@ enum Kind {
     Slider,
     Choice,
     Switch,
-    /// Something to go to.
-    Way,
 }
 
 /// The buttons under the pages.
@@ -106,9 +101,6 @@ pub struct Done {
     /// The overlay is to go; the program is to end.
     pub close: bool,
     pub quit: bool,
-    /// To a match with others; to a campaign with them.
-    pub others: bool,
-    pub together: bool,
 }
 
 /// A slider's step by the keys.
@@ -139,8 +131,6 @@ impl Page {
                 Item::Smooth,
                 Item::ClearFont,
                 Item::QuickExit,
-                Item::Together,
-                Item::Others,
             ],
         }
     }
@@ -163,7 +153,6 @@ impl Item {
             | Item::Smooth
             | Item::ClearFont
             | Item::QuickExit => Kind::Switch,
-            Item::Others | Item::Together => Kind::Way,
         }
     }
 
@@ -186,8 +175,6 @@ impl Item {
             Item::Smooth => "Smooth movement",
             Item::ClearFont => "Clearer font",
             Item::QuickExit => "F10 quick exit",
-            Item::Others => "Multiplayer",
-            Item::Together => "Co-op",
         }
     }
 
@@ -224,8 +211,6 @@ impl Item {
             Item::Pointer => s.pointer.label().into(),
             Item::Hidden => s.hidden.label().into(),
             Item::Language => s.language.label().into(),
-            Item::Others => "Fight each other  \u{203A}".into(),
-            Item::Together => "Play the campaign together  \u{203A}".into(),
             Item::Glow
             | Item::Reach
             | Item::Fullscreen
@@ -256,7 +241,6 @@ impl Item {
             Item::Reach => s.reach = !s.reach,
             Item::ClearFont => s.clear_font = !s.clear_font,
             Item::QuickExit => s.quick_exit = !s.quick_exit,
-            Item::Others | Item::Together => {}
             _ => {
                 if let Some(v) = self.level(s) {
                     *v = (*v as isize + by * STEP).clamp(0, 100) as u8;
@@ -430,8 +414,6 @@ impl Options {
         Done {
             changed: *s != was,
             hear: item.hear().filter(|_| *s != was),
-            others: item == Item::Others && by > 0,
-            together: item == Item::Together && by > 0,
             ..Done::default()
         }
     }
@@ -715,10 +697,6 @@ impl Options {
                     );
                     centred(buf, (control.mid().0, mid), 15.0 * u, colour::TEXT, &value);
                 }
-                Kind::Way => {
-                    let right = control.x + control.w - font.width(&value, 15.0 * u);
-                    words(buf, (right, mid), 15.0 * u, colour::ACCENT, &value);
-                }
                 Kind::Switch => {
                     let on = item.on(s);
                     let pill = R {
@@ -894,9 +872,7 @@ mod tests {
                     Item::Intro,
                     Item::Smooth,
                     Item::ClearFont,
-                    Item::QuickExit,
-                    Item::Together,
-                    Item::Others
+                    Item::QuickExit
                 ][..],
             )
         );
@@ -922,12 +898,6 @@ mod tests {
         o.key(Key::Down, &mut s);
         let d = o.key(Key::Take, &mut s);
         assert!(s.quick_exit && d.changed);
-        o.key(Key::Down, &mut s);
-        let d = o.key(Key::Take, &mut s);
-        assert!(d.together && !d.others && !d.changed);
-        o.key(Key::Down, &mut s);
-        let d = o.key(Key::Take, &mut s);
-        assert!(d.others && !d.together && !d.changed);
         // A slider stops at its ends.
         o.key(Key::Turn, &mut s);
         s.music = 3;

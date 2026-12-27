@@ -228,11 +228,7 @@ impl App {
         if let (Some(n), Some(a)) = (done.hear, &self.game.audio) {
             a.preview(n);
         }
-        // (Only from the main menu; elsewhere it does nothing.)
-        let others = done.others && self.game.open_network();
-        // (From any of the screens between missions.)
-        let others = others || (done.together && self.game.open_together());
-        if done.close || done.quit || others {
+        if done.close || done.quit {
             self.options.open = false;
             if let Err(e) = self.game.settings.save() {
                 eprintln!("the settings were not saved: {e}");
@@ -286,7 +282,17 @@ impl App {
             self.options.toggle();
             return;
         }
+        // Nor does Enter or Escape do more than once what it does to anything laid over the game:
+        // another page may be under it by then.
+        let again = repeat
+            && matches!(
+                code,
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape | KeyCode::Space
+            );
         if self.options.open {
+            if again {
+                return;
+            }
             if let (true, Some(key)) = (down, overlay_key(code)) {
                 let done = self.options.key(key, &mut self.game.settings);
                 self.settle(done, el);
@@ -300,15 +306,19 @@ impl App {
             }
             return;
         }
+        if down && self.game.lobby().is_some() {
+            // (A space can be part of a name.)
+            if again && code != KeyCode::Space {
+                return;
+            }
+            return self.lobby_key(event, code);
+        }
         if down && self.game.choosing() {
             // (Held down it is one press here, too.)
             if let (false, Some(key)) = (repeat, overlay_key(code)) {
                 self.game.start_key(key);
             }
             return;
-        }
-        if down && self.game.lobby().is_some() {
-            return self.lobby_key(event, code);
         }
         if self.game.notice.is_some() && down {
             if !repeat && code == KeyCode::Enter {
@@ -502,18 +512,18 @@ impl ApplicationHandler for App {
                         self.game.ask_press(at, self.win_size());
                         self.request();
                     }
-                } else if down && self.game.choosing() {
-                    if b == Button::Left {
-                        let at = (self.mouse.0 as f32, self.mouse.1 as f32);
-                        self.game.start_press(at, self.place());
-                        self.request();
-                    }
                 } else if down && self.game.lobby().is_some() {
                     if b == Button::Left {
                         let at = (self.mouse.0 as f32, self.mouse.1 as f32);
                         if let Some(act) = self.game.lobby_press(at, self.win_size()) {
                             self.act(act);
                         }
+                        self.request();
+                    }
+                } else if down && self.game.choosing() {
+                    if b == Button::Left {
+                        let at = (self.mouse.0 as f32, self.mouse.1 as f32);
+                        self.game.start_press(at, self.place());
                         self.request();
                     }
                 } else {
@@ -543,13 +553,13 @@ impl ApplicationHandler for App {
                     let at = (position.x as f32, position.y as f32);
                     self.game.ask_moved(at, self.win_size());
                     self.request();
-                } else if self.game.choosing() {
-                    let at = (position.x as f32, position.y as f32);
-                    self.game.start_moved(at, self.place());
-                    self.request();
                 } else if self.game.lobby().is_some() {
                     let at = (position.x as f32, position.y as f32);
                     self.game.lobby_moved(at, self.win_size());
+                    self.request();
+                } else if self.game.choosing() {
+                    let at = (position.x as f32, position.y as f32);
+                    self.game.start_moved(at, self.place());
                     self.request();
                 } else {
                     let at = self.game_mouse();
