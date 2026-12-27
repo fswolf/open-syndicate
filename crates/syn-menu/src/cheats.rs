@@ -2,7 +2,7 @@
 //! called, or the player, looked at when the screens names can come from
 //! are left — configure company, and load and save.
 
-use crate::campaign::{Campaign, RICHES};
+use crate::campaign::{Campaign, Name, RICHES};
 use crate::gear::Gear;
 use syn_engine::newgame::a_name;
 
@@ -12,23 +12,40 @@ const ARMS: [u8; 8] = [6, 6, 1, 12, 17, 17, 7, 7];
 const REVOLT_ARMS: [u8; 8] = [6, 6, 1, 12, 3, 3, 3, 3];
 
 impl Campaign {
+    /// Whether the company or the player is called something.
+    fn called(&self) -> impl Fn(&str) -> bool {
+        let look = &self.looks[self.calendar.local as usize];
+        let names = [look.company, look.person];
+        move |name| {
+            let is = |n: &Name| n.letters().eq_ignore_ascii_case(name.as_bytes());
+            names.iter().any(is)
+        }
+    }
+
+    /// The word of the first cheat of a mission, and of the map's C key.
+    fn again(&self) -> &'static str {
+        match self.edition().revolt() {
+            true => "JOLLY WOLLY",
+            false => "DO IT AGAIN",
+        }
+    }
+
+    /// Where these names let the player go, and whether they do C: of a campaign that has come
+    /// from another machine, with nothing given again.
+    pub(crate) fn allow(&mut self) {
+        let called = self.called();
+        let every = ["NUK THEM", "TO THE TOP", "COOPER TEAM"];
+        self.all_open = every.into_iter().any(&called);
+        self.cheat = called(self.again());
+    }
+
     /// 0x23F10. What an earlier name let the player do is over, unless it
     /// is still the name; what it gave stays.
     pub(crate) fn cheats(&mut self) {
         let local = self.calendar.local as usize;
-        let look = &self.looks[local];
-        let (company, person) = (look.company, look.person);
-        let called = |name: &str| {
-            [company, person]
-                .iter()
-                .any(|n| n.letters().eq_ignore_ascii_case(name.as_bytes()))
-        };
+        let called = self.called();
         (self.all_open, self.calendar.fast) = (called("NUK THEM"), called("WATCH THE CLOCK"));
-        let again = match self.edition().revolt() {
-            true => "JOLLY WOLLY",
-            false => "DO IT AGAIN",
-        };
-        (self.rich, self.cheat) = (called("ROB A BANK"), called(again));
+        (self.rich, self.cheat) = (called("ROB A BANK"), called(self.again()));
         if self.rich {
             self.calendar.money = RICHES;
         }
@@ -67,7 +84,6 @@ impl Campaign {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::campaign::Name;
 
     fn named(company: &str, person: &str) -> Campaign {
         let mut g = Campaign::start();

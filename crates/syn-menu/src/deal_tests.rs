@@ -1,8 +1,9 @@
 use super::*;
 use syn_engine::research::state;
 
-const ALL: [bool; 4] = [true; 4];
-const BACK: [bool; 4] = [false, false, true, true];
+/// One who has all the agents, and one of two, who has the last two.
+const ALL: Seat = (1, 0);
+const BACK: Seat = (2, 1);
 
 fn agent(g: &mut Campaign, place: usize) -> &mut Recruit {
     let row = g.slots[place] as usize;
@@ -39,12 +40,18 @@ fn what_is_done_comes_back_as_it_was() {
         Deal::Research(2, 5),
         Deal::Fund(true),
         Deal::Fund(false),
+        Deal::Along(w, true),
+        Deal::Tax(49, -10),
+        Deal::Info(9, 2, 1_000_000),
+        Deal::Enhance(9, 0, 70_000),
+        Deal::Claim(30),
+        Deal::Mission(50),
     ];
     let b = Deal::pack(&all);
     assert_eq!(Deal::unpack(&b).as_deref(), Some(&all[..]));
     assert_eq!(Deal::unpack(&b[1..]), None);
     assert_eq!(Deal::unpack(&[]), Some(vec![]));
-    assert_eq!(Deal::unpack(&[9; 8]), None);
+    assert_eq!(Deal::unpack(&[15; 8]), None);
 }
 
 /// A shotgun is the fourth thing, 250; it holds 11 more shots.
@@ -122,19 +129,21 @@ fn only_ones_own_agents_are_dealt_with() {
     ];
     all.iter().for_each(|&d| g.deal(d, BACK));
     assert!(g == before);
-    // Nor with an agent who is in the place no more, or not in the team.
-    all.iter()
-        .for_each(|&d| g.deal(d, [true, false, true, true]));
-    assert!(g == before);
+    // Nor with an agent who is in the place no more.
     g.slots.swap(1, 2);
     let swapped = g.clone();
     all.iter().for_each(|&d| g.deal(d, ALL));
     assert!(g == swapped);
+    // An agent who stays at home is anybody's to see to.
     g = before.clone();
-    agent(&mut g, 1).place = 0;
-    let out = g.clone();
-    all.iter().for_each(|&d| g.deal(d, ALL));
-    assert!(g == out);
+    g.deal(Deal::Along(w, false), (2, 0));
+    assert_eq!((agent(&mut g, 1).place, g.team_count), (0, 3));
+    for d in all {
+        let mut g = g.clone();
+        let before = g.clone();
+        g.deal(d, BACK);
+        assert!(g != before, "{d:?}");
+    }
     // While it is so, all of it is done.
     for d in all {
         let mut g = before.clone();
@@ -180,14 +189,14 @@ fn nothing_is_had_that_is_not_known_or_paid() {
 fn research_is_everybodys() {
     let mut g = start();
     // (Legs 2; whoever has no agents at all could.)
-    g.deal(Deal::Research(1, 1), [false; 4]);
+    g.deal(Deal::Research(1, 1), (3, 2));
     let r = &g.calendar.research;
     assert_eq!((r.kind, r.item), (1, 1));
     assert!(r.state != state::ENDED);
     let was = r.funding;
-    g.deal(Deal::Fund(true), [false; 4]);
-    g.deal(Deal::Fund(true), [false; 4]);
-    g.deal(Deal::Fund(false), [false; 4]);
+    g.deal(Deal::Fund(true), (3, 2));
+    g.deal(Deal::Fund(true), (3, 2));
+    g.deal(Deal::Fund(false), (3, 2));
     assert_eq!(g.calendar.research.funding, was + 1);
 }
 
@@ -201,5 +210,79 @@ fn another_of_the_roster_takes_the_place() {
     assert_eq!((g.slots[3], g.team_count), (row, team));
     assert_eq!(g.rosters[0][row as usize].place, 4);
     assert_eq!(g.rosters[0][w.row as usize].place, 0);
-    assert_eq!(g.placed(), ALL);
+    assert_eq!(g.placed(), [true; 4]);
+}
+
+#[test]
+fn the_team_keeps_one_and_every_place_its_owner() {
+    let mut g = start();
+    let out = |g: &mut Campaign, place: u8, seat: Seat| {
+        let w = g.who(place);
+        g.deal(Deal::Along(w, false), seat);
+    };
+    // Not another's; one's own, and then the place is open to both.
+    out(&mut g, 0, BACK);
+    assert_eq!(g.placed(), [true; 4]);
+    out(&mut g, 2, BACK);
+    assert_eq!((g.placed(), g.team_count), ([true, true, false, true], 3));
+    assert_eq!(g.hands((2, 0)), [true, true, true, false]);
+    assert_eq!(g.hands(BACK), [false, false, true, true]);
+    // Said twice it is done once.
+    out(&mut g, 2, BACK);
+    assert_eq!(g.team_count, 3);
+    let w = g.who(2);
+    g.deal(Deal::Along(w, true), (2, 0));
+    assert_eq!(g.placed(), [true; 4]);
+    for place in 0..4 {
+        out(&mut g, place, ALL);
+    }
+    assert_eq!((g.placed(), g.team_count), ([false, false, false, true], 1));
+}
+
+#[test]
+fn the_map_and_the_briefings_are_everybodys() {
+    let mut g = start();
+    g.calendar.territories[9].owner = 0;
+    g.calendar.territories[9].mood = 100;
+    let tax = g.calendar.territories[9].next_tax;
+    g.deal(Deal::Tax(9, 10), BACK);
+    g.deal(Deal::Tax(9, -1), BACK);
+    assert_eq!(g.calendar.territories[9].next_tax, tax + 9);
+    g.deal(Deal::Info(12, 0, 500), BACK);
+    assert_eq!((g.info[12], g.calendar.money), (1, 29_500));
+    // Both at once is once; and so many paid that there is no more of it.
+    let before = g.clone();
+    for d in [
+        Deal::Info(12, 0, 500),
+        Deal::Info(12, 1, 29_500),
+        Deal::Info(12, 1, 0),
+        Deal::Info(50, 0, 500),
+        Deal::Enhance(255, 0, 500),
+        Deal::Tax(10, 1),
+        Deal::Tax(50, 1),
+        Deal::Tax(9, 50),
+        // (Without the cheat for it.)
+        Deal::Claim(12),
+        Deal::Mission(12),
+    ] {
+        g.deal(d, BACK);
+        assert!(g == before, "{d:?}");
+    }
+    g.deal(Deal::Enhance(12, 0, 1000), BACK);
+    assert_eq!((g.enhance[12], g.calendar.money), (1, 28_500));
+    g.cheat = true;
+    g.deal(Deal::Claim(12), BACK);
+    assert_eq!(g.calendar.territories[12].owner, 0);
+}
+
+#[test]
+fn whoever_chose_it_all_set_out_to_the_same_mission() {
+    let mut g = start();
+    assert!(g.can_choose(1) && !g.can_choose(2) && !g.can_choose(0) && !g.can_choose(90));
+    (g.calendar.count, g.calendar.day) = (300, 7);
+    assert!(g.set_out_to(1));
+    let c = &g.calendar;
+    assert_eq!((g.mission, g.picked, c.here, c.count), (1, 9, 9, 100));
+    assert_eq!(g.went, 0x55 * 365 + 7);
+    assert!(!g.set_out_to(0));
 }

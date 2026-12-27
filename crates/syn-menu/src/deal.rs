@@ -1,12 +1,13 @@
-//! What is done to the campaign on the team's screen and the research one: things bought, sold,
-//! filled, handed on; agents put in places; research begun and funded. The screens (`team`,
-//! `research`) do it by the routines here, and say what they did (`Deal`).
+//! What is done to the campaign on the screens between missions: things bought, sold, filled,
+//! handed on; agents put in places, and out of the team; research begun and funded; taxes set;
+//! more of a briefing bought; a mission chosen. The screens (`team`, `research`, `map`, `brief`)
+//! do it by the routines here, and say what they did (`Deal`).
 //!
 //! That is for a campaign played with others: each of them has the screens on a copy of it, and
 //! what is done there is done again to the campaign itself, on its owner's machine, by the same
 //! routines (`Campaign::deal`). Nothing of that is the original's; the routines are.
 
-use crate::campaign::Campaign;
+use crate::campaign::{Campaign, Seat};
 use crate::gear::{Gear, MODS};
 use syn_engine::newgame::Recruit;
 use syn_engine::research::DONE;
@@ -42,9 +43,20 @@ pub enum Deal {
     Give(Who, Thing, u8),
     /// Another agent of the roster into the place.
     Assign(Who, u8),
+    /// The agent of the place out of the team, or into it.
+    Along(Who, bool),
     /// Research begun (`Research::begin`), and funded a step more or less.
     Research(u8, u8),
     Fund(bool),
+    /// A territory's tax, by so much.
+    Tax(u8, i8),
+    /// More of a territory's briefing: with so much of it bought before, for so much.
+    Info(u8, u8, u32),
+    Enhance(u8, u8, u32),
+    /// A territory taken by the map's C key.
+    Claim(u8),
+    /// The mission to go to next. (Whoever plays the campaign with others looks after that.)
+    Mission(u16),
 }
 
 /// The bytes a deal takes.
@@ -57,6 +69,10 @@ impl Deal {
             let [low, high] = t.shots.to_le_bytes();
             [n, w.place, w.row, b, t.slot, t.kind, low, high]
         };
+        let buys = |n: u8, t: u8, had: u8, cost: u32| {
+            let [a, b, c, d] = cost.to_le_bytes();
+            [n, t, had, 0, a, b, c, d]
+        };
         match self {
             Deal::Mod(w, n) => of(0, w, n),
             Deal::Weapon(w, n) => of(1, w, n),
@@ -67,6 +83,15 @@ impl Deal {
             Deal::Assign(w, row) => of(6, w, row),
             Deal::Research(kind, n) => [7, kind, n, 0, 0, 0, 0, 0],
             Deal::Fund(more) => [8, more as u8, 0, 0, 0, 0, 0, 0],
+            Deal::Along(w, comes) => of(9, w, comes as u8),
+            Deal::Tax(t, by) => [10, t, by as u8, 0, 0, 0, 0, 0],
+            Deal::Info(t, had, cost) => buys(11, t, had, cost),
+            Deal::Enhance(t, had, cost) => buys(12, t, had, cost),
+            Deal::Claim(t) => [13, t, 0, 0, 0, 0, 0, 0],
+            Deal::Mission(n) => {
+                let [low, high] = n.to_le_bytes();
+                [14, low, high, 0, 0, 0, 0, 0]
+            }
         }
     }
 
@@ -80,6 +105,7 @@ impl Deal {
             kind: b[5],
             shots: i16::from_le_bytes([b[6], b[7]]),
         };
+        let cost = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);
         Some(match b[0] {
             0 => Deal::Mod(w, b[3]),
             1 => Deal::Weapon(w, b[3]),
@@ -90,6 +116,12 @@ impl Deal {
             6 => Deal::Assign(w, b[3]),
             7 => Deal::Research(b[1], b[2]),
             8 => Deal::Fund(b[1] != 0),
+            9 => Deal::Along(w, b[3] != 0),
+            10 => Deal::Tax(b[1], b[2] as i8),
+            11 => Deal::Info(b[1], b[2], cost),
+            12 => Deal::Enhance(b[1], b[2], cost),
+            13 => Deal::Claim(b[1]),
+            14 => Deal::Mission(u16::from_le_bytes([b[1], b[2]])),
             _ => return None,
         })
     }
@@ -265,14 +297,68 @@ impl Campaign {
         true
     }
 
-    /// What another player has done to a copy of this campaign done to it: with the agents of the
-    /// places that are in that one's `hands`, and to research. Whatever is not so (any more), or
-    /// cannot be had, is passed over; the copy is put right afterwards.
-    pub fn deal(&mut self, deal: Deal, hands: [bool; 4]) {
+    /// A place's agent out of the team, or into it. The last one stays.
+    pub(crate) fn along(&mut self, place: u8, comes: bool) -> bool {
+        let row = self.slots[place as usize] as usize;
+        let last = self.team_count == 1;
+        let agent = &mut self.mine()[row];
+        if agent.health <= -1 || (agent.place != 0) == comes || (last && !comes) {
+            return false;
+        }
+        agent.place = if comes { place + 1 } else { 0 };
+        self.team_count = match comes {
+            true => self.team_count.wrapping_add(1),
+            false => self.team_count.wrapping_sub(1),
+        };
+        true
+    }
+
+    /// 0x28FE0: a territory's tax for tomorrow, if it is the player's and in peace.
+    pub(crate) fn tax(&mut self, t: u8, by: i8) -> bool {
+        let local = self.calendar.local;
+        let Some(t) = self.calendar.territories.get_mut(t as usize) else {
+            return false;
+        };
+        let own = t.owner == local && t.mood != 0xFF;
+        if own {
+            t.next_tax = t.next_tax.wrapping_add(by).clamp(0, 100);
+        }
+        own
+    }
+
+    /// The map's C key.
+    pub(crate) fn claim(&mut self, t: u8) {
+        self.calendar.territories[t as usize].owner = self.calendar.local;
+    }
+
+    /// The next part of a briefing's words, or the next better map, if it is to be had for less
+    /// than there is.
+    pub(crate) fn buy_info(&mut self, t: u8, cost: u32) -> bool {
+        let paid = self.pay(cost);
+        self.info[t as usize] += paid as u8;
+        paid
+    }
+    pub(crate) fn buy_enhance(&mut self, t: u8, cost: u32) -> bool {
+        let paid = self.pay(cost);
+        self.enhance[t as usize] += paid as u8;
+        paid
+    }
+    fn pay(&mut self, cost: u32) -> bool {
+        let paid = cost != 0 && cost < self.calendar.money;
+        if paid {
+            self.calendar.money -= cost;
+        }
+        paid
+    }
+
+    /// What another player has done to a copy of this campaign done to it: with the agents that
+    /// are for that one to do something with, and with all that is everybody's. Whatever is not
+    /// so (any more), or cannot be had, is passed over; the copy is put right afterwards.
+    pub fn deal(&mut self, deal: Deal, seat: Seat) {
+        let hands = self.hands(seat);
         let there = |c: &mut Campaign, w: Who| {
             let place = w.place as usize;
-            let own = hands.get(place) == Some(&true) && c.slots[place] == w.row;
-            own && c.mine()[w.row as usize].place != 0
+            hands.get(place) == Some(&true) && c.slots[place] == w.row
         };
         let carried = |c: &mut Campaign, w: Who, t: Thing| {
             let slot = t.slot as usize;
@@ -326,6 +412,20 @@ impl Campaign {
                     r.begin(kind, n as usize);
                 }
             }
+            Deal::Along(w, comes) if there(self, w) => {
+                self.along(w.place, comes);
+            }
+            Deal::Tax(t, by) if matches!(by, -10 | -1 | 1 | 10) => {
+                self.tax(t, by);
+            }
+            // (What it costs is in the mission's words: `Menu::deal` looks.)
+            Deal::Info(t, had, cost) if self.info.get(t as usize) == Some(&had) => {
+                self.buy_info(t, cost);
+            }
+            Deal::Enhance(t, had, cost) if self.enhance.get(t as usize) == Some(&had) => {
+                self.buy_enhance(t, cost);
+            }
+            Deal::Claim(t) if self.cheat && t < 50 => self.claim(t),
             Deal::Fund(more) if self.calendar.research.kind != 0 => {
                 self.calendar.research.fund(more);
             }

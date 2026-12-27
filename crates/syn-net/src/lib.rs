@@ -47,7 +47,7 @@ mod wire;
 
 /// Goes up with anything that makes two builds not play together: what is
 /// sent, or what the engine makes of an order.
-pub const PROTOCOL: u16 = 5;
+pub const PROTOCOL: u16 = 6;
 
 /// The port when none is named.
 pub const PORT: u16 = 19930;

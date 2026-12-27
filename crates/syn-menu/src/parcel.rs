@@ -51,6 +51,8 @@ pub fn unpack(edition: Edition, bytes: &[u8]) -> Result<Campaign, &'static str> 
     c.after = Territory::from_bytes(&b[16..26]);
     c.taken.copy_from_slice(&b[26..34]);
     c.research.hour = b[34];
+    game.allow();
+    let c = &game.calendar;
     let there = (game.picked as usize) < PLACES.len()
         && (c.here as usize) < PLACES.len()
         && game.mission <= 50
@@ -110,6 +112,24 @@ mod tests {
             assert!(got.calendar == g.calendar, "calendar");
             assert_eq!(got.looks, g.looks);
             assert!(got == g);
+        }
+    }
+
+    /// What a name allows is allowed on the other machine, and gives nothing there again.
+    #[test]
+    fn a_cheats_name_comes_along() {
+        let mut g = Campaign::start();
+        for (name, open, cheat) in [
+            ("nuk them", true, false),
+            ("DO IT AGAIN", false, true),
+            ("COOPER TEAM", true, false),
+            ("ACME", false, false),
+        ] {
+            g.looks[0].person = Default::default();
+            g.looks[0].person.0[..name.len()].copy_from_slice(name.as_bytes());
+            let got = unpack(Edition::Syndicate, &pack(&g)).unwrap();
+            assert_eq!((got.all_open, got.cheat), (open, cheat), "{name}");
+            assert_eq!(got.calendar.money, g.calendar.money);
         }
     }
 

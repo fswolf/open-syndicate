@@ -21,6 +21,7 @@ use syn_formats::game::Mission;
 use syn_formats::map::Map;
 
 use crate::campaign::Campaign;
+use crate::deal::Deal;
 use crate::input::{key, Input};
 use crate::page::{fill, inside, outline, Page, Sprites, To};
 use crate::pen::{Pen, ACCEPT, LETTERS, MENU, SPACING};
@@ -71,7 +72,11 @@ pub struct Left {
 
 #[derive(Clone)]
 pub struct Brief {
-    /// The file of words, and where the words themselves begin.
+    /// The file of words as it is.
+    words: Vec<u8>,
+    /// What has been done, until it is taken from here.
+    pub(crate) deals: Vec<Deal>,
+    /// The same with what has been bought disclosed, and where the words themselves begin.
     text: Vec<u8>,
     start: usize,
     /// What the next INFO and ENHANCE cost, by how many were bought; 0
@@ -277,6 +282,14 @@ fn layout(text: &[u8]) -> Result<Layout, Error> {
     })
 }
 
+/// What the next part of a mission's words costs, and the next better map, of which so many have
+/// been bought.
+pub(crate) fn costs(text: &[u8], info: u8, enhance: u8) -> Option<(u32, u32)> {
+    let l = layout(text).ok()?;
+    let of = |all: [u32; 10], n: u8| all.get(n as usize).copied();
+    Some((of(l.info_costs, info)?, of(l.enhance_costs, enhance)?))
+}
+
 /// The "|" before so many parts of the words made blanks.
 fn disclose(text: &mut [u8], start: usize, mut parts: u8) -> Result<(), Error> {
     let mut p = start;
@@ -296,11 +309,24 @@ impl Brief {
     /// their first page, with as many parts shown.
     pub(crate) fn told_anew(&mut self, mut text: Vec<u8>) -> Result<(), Error> {
         let l = layout(&text)?;
+        self.words.clone_from(&text);
         disclose(&mut text, l.start, self.info)?;
         (self.text, self.start, self.others_after) = (text, l.start, l.others_after);
         (self.info_costs, self.enhance_costs) = (l.info_costs, l.enhance_costs);
         (self.pages, self.page) = ([None; 10], 0);
         self.pages[0] = Some(l.start);
+        Ok(())
+    }
+
+    /// What another player has bought here meanwhile is shown, too; or what was not to be had
+    /// after all, no more.
+    fn bought(&mut self, game: &Campaign) -> Result<(), Error> {
+        let here = game.calendar.here as usize;
+        self.enhance = game.enhance[here];
+        if self.info != game.info[here] {
+            self.info = game.info[here];
+            self.told_anew(self.words.clone())?;
+        }
         Ok(())
     }
 
@@ -334,6 +360,7 @@ impl Brief {
         // As many parts as INFO was bought before are shown at once.
         let here = game.calendar.here as usize;
         let (info, enhance) = (game.info[here], game.enhance[here]);
+        let words = text.clone();
         disclose(&mut text, start, info)?;
         // The first of the mission's people is where the little map looks.
         let tile = |raw: &[u8], o: usize| i16::from_le_bytes([raw[o], raw[o + 1]]) as i32 / 256;
@@ -348,6 +375,8 @@ impl Brief {
         let mut pages = [None; 10];
         pages[0] = Some(start);
         Ok(Brief {
+            words,
+            deals: Vec::new(),
             text,
             start,
             info_costs,
@@ -375,6 +404,8 @@ impl Brief {
         input: &mut Input,
     ) -> Result<Option<Left>, Error> {
         let mouse = input.mouse;
+        let here = game.calendar.here;
+        self.bought(game)?;
         self.passes = self.passes.wrapping_add(1);
         pen.page.restore();
         pen.accept();
@@ -474,21 +505,23 @@ impl Brief {
             if next_page(self) && inside(mouse, NEXT) {
                 self.page += 1;
             }
-            let money = &mut game.calendar.money;
-            if inside(input.at, INFO_CLICK) && info_cost != 0 && info_cost < *money {
+            // (What is bought is the territory's as soon as it is paid. The original notes it
+            // as the screen is left, 0x11988, and nothing asks before.)
+            if inside(input.at, INFO_CLICK) {
                 // The next part of the words, if there is one, and paid
                 // for only then.
                 let bar = (self.start..self.text.len())
                     .take_while(|&i| self.text[i] != 0)
                     .find(|&i| self.text[i] == b'|');
-                if let Some(bar) = bar {
+                if let Some(bar) = bar.filter(|_| game.buy_info(here, info_cost)) {
                     self.text[bar] = b' ';
-                    *money -= info_cost;
+                    self.deals.push(Deal::Info(here, self.info, info_cost));
                     self.info += 1;
                 }
             }
-            if inside(input.at, ENHANCE_CLICK) && enhance_cost != 0 && enhance_cost < *money {
-                *money -= enhance_cost;
+            if inside(input.at, ENHANCE_CLICK) && game.buy_enhance(here, enhance_cost) {
+                self.deals
+                    .push(Deal::Enhance(here, self.enhance, enhance_cost));
                 self.enhance += 1;
             }
             for (r, to) in [
@@ -504,12 +537,6 @@ impl Brief {
         }
         self.little_map(pen.page)?;
         pen.pointer();
-        if left.is_some() {
-            // 0x11988: what was bought is the territory's from now on.
-            let here = game.calendar.here as usize;
-            game.info[here] = self.info;
-            game.enhance[here] = self.enhance;
-        }
         Ok(left)
     }
 

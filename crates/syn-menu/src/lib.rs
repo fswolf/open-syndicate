@@ -88,7 +88,7 @@ impl From<syn_formats::Error> for Error {
     }
 }
 
-pub use campaign::{Campaign, Network};
+pub use campaign::{Campaign, Network, Seat};
 pub use menu::{Clock, Entry, Leave, Menu, Round, Setup, Step};
 pub use page::{Page, Sprites};
 pub use plane::Plane;

@@ -215,10 +215,7 @@ impl Game {
         };
         match way {
             // The host's campaign has been gone on with: it is alone again from where it is.
-            Way::Together(s) if campaign => {
-                if s.chosen {
-                    self.at_team_again();
-                }
+            Way::Together(_) if campaign => {
                 let game = Box::new(self.menu.game.clone());
                 let files = self.files.clone();
                 if let Some(n) = &mut self.network {
@@ -270,11 +267,11 @@ impl Game {
     }
 
     /// ACCEPT or MENU on the team's screen, or the way on from the debriefing.
-    pub(super) fn open_lobby(&mut self) {
+    pub(super) fn open_lobby(&mut self, chosen: bool) {
         let company = self.menu.game.company();
         let Some(n) = &mut self.network else { return };
         if let Some(Way::Together(_)) = n.way {
-            return self.back_together();
+            return self.back_together(chosen);
         }
         if !n.panel.open {
             n.panel.show();
@@ -307,9 +304,11 @@ impl Game {
                 self.network = None;
             }
             Act::Leave => self.go_from_others(),
-            Act::Team | Act::Begin if matches!(n.way, Some(Way::Together(_))) => {
+            Act::Team | Act::Choose | Act::Begin if matches!(n.way, Some(Way::Together(_))) => {
                 self.act_together(act);
             }
+            // (There is something to choose in a campaign alone.)
+            Act::Choose => {}
             Act::Team => {
                 n.panel.open = false;
                 self.start = None;
@@ -385,13 +384,13 @@ impl Game {
             (Round::Host, Screen::MainMenu) => {
                 "Co-op: load or begin a campaign, then pick a mission.  Esc: the lobby"
             }
-            (Round::Host, Screen::Brief | Screen::Team) => {
-                "Co-op: pick a mission, then ACCEPT the team."
-            }
-            (Round::Hand, Screen::Team) => {
+            (Round::Host | Round::Hand, Screen::Team) if self.own_agents().is_some() => {
                 let mut words = self.own_agents()?;
                 words[..1].make_ascii_uppercase();
                 return Some(words);
+            }
+            (Round::Host | Round::Hand, Screen::Brief) | (Round::Host, Screen::Team) => {
+                "Co-op: pick a mission, then ACCEPT the team."
             }
             _ => return None,
         };

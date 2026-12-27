@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use crate::brief::{self, Brief, Left};
-use crate::campaign::Campaign;
+use crate::campaign::{Campaign, Seat};
 use crate::configure::Configure;
 use crate::deal::Deal;
 use crate::debrief::{self, Debrief};
@@ -24,6 +24,7 @@ use crate::plane::Plane;
 use crate::research::{self, Lab};
 use crate::saves::{self, Saves};
 use crate::team::{self, Team};
+use crate::world::PLACES;
 use crate::{Error, Language, Screen};
 use syn_engine::debrief::Verdict;
 use syn_engine::ending::bit;
@@ -55,8 +56,10 @@ pub enum Entry {
     Title,
     /// From a network game's mission.
     Network { outcome: u8 },
-    /// The team's screen, on the way to a network game or back from its lobby.
+    /// The team's screen, on the way to a network game, or for the others of a campaign.
     Team,
+    /// The world map, for those others.
+    Map,
 }
 
 /// Who the screens are for: it changes where they lead.
@@ -72,8 +75,9 @@ pub enum Round {
     /// The debriefing of another's campaign, for whoever has played along: from
     /// there it is back to the others.
     Guest,
-    /// The team's screen and research of another's campaign, for whoever has some of its agents
-    /// in hand (`Menu::hand`). Its days go by at its owner's.
+    /// The screens from the map to the team and research, for one who plays a campaign with
+    /// others and has something to do there: from any other it is back to them. Its days do not
+    /// go by here; mostly it is another's (`Menu::renew`).
     Hand,
 }
 
@@ -112,6 +116,8 @@ pub enum Leave {
     /// Of the screens of one with others: ACCEPT, where the original has its list of
     /// maps (AR 0x2A800); and of a network game's MENU, which had led back to the game alone.
     Lobby,
+    /// The same with a campaign's mission chosen, by the team's ACCEPT.
+    Chosen,
 }
 
 /// What a step did.
@@ -269,6 +275,8 @@ impl Room {
         match self {
             Room::Team(team) => std::mem::take(&mut team.deals),
             Room::Research(lab) => std::mem::take(&mut lab.deals),
+            Room::Map(map) => std::mem::take(&mut map.deals),
+            Room::Brief(brief) => std::mem::take(&mut brief.deals),
             _ => Vec::new(),
         }
     }
@@ -314,8 +322,9 @@ pub struct Menu {
     pub round: Round,
     /// No time goes by here: something of the program's own is over the screens.
     pub held: bool,
-    /// The places whose agents are this player's, when they are not all.
-    hands: Option<[bool; 4]>,
+    /// Of how many who play the campaign this player is, and which: that says whose the agents
+    /// are.
+    pub seat: Seat,
     /// What this player has done to another's campaign, to be done to that one itself.
     deals: Vec<Deal>,
     /// There are others to play with (AR 0x6500E): the main menu's fourth
@@ -422,9 +431,12 @@ impl Menu {
                 screen = Screen::Debrief;
             }
             Entry::Back => todo.extend([Op::Sample(1), Op::Film(UP, false, true), Op::Colours]),
-            Entry::Team => {
+            Entry::Team | Entry::Map => {
                 todo.extend([Op::Sample(1), Op::Film(UP, false, true), Op::Colours]);
-                screen = Screen::Team;
+                screen = match entry {
+                    Entry::Map => Screen::Map,
+                    _ => Screen::Team,
+                };
             }
             Entry::Title => todo.extend([
                 Op::Pace(0xF),
@@ -447,7 +459,7 @@ impl Menu {
                 _ => Round::Alone,
             },
             held: false,
-            hands: None,
+            seat: (1, 0),
             deals: Vec::new(),
             others: false,
             room: None,
@@ -603,15 +615,21 @@ impl Menu {
         matches!(&self.room, Some(Room::Team(t)) if t.holding())
     }
 
-    /// The campaign changed from elsewhere, and whose its agents are. False: not now, as
-    /// something of it is on the move.
-    fn change(&mut self, hands: Option<[bool; 4]>, with: impl FnOnce(&mut Campaign)) -> bool {
+    /// The campaign changed from elsewhere. False: not now, as something of it is on the move.
+    fn change(&mut self, with: impl FnOnce(&mut Campaign)) -> bool {
         if self.holding() {
             return false;
         }
         let before = self.game.clone();
         with(&mut self.game);
-        self.hands = hands;
+        let owners = |c: &Campaign| c.calendar.territories.map(|t| t.owner);
+        match &self.room {
+            Some(Room::Map(map)) if owners(&before) != owners(&self.game) => {
+                map.paint_all(&self.game, &mut self.page);
+                self.last_pass = None;
+            }
+            _ => {}
+        }
         // (The pass that may be drawn again is one with the campaign as it is now.)
         let again = self.last_pass.as_mut().map(|b| {
             b.game.clone_from(&self.game);
@@ -619,33 +637,42 @@ impl Menu {
         });
         for room in self.room.iter_mut().chain(again) {
             if let Room::Team(team) = room {
-                team.hand(hands);
+                team.hand(self.game.hands(self.seat));
                 team.disturbed(&before, &self.game);
             }
         }
         true
     }
 
-    /// Another's campaign as it is now, some of whose agents are in this player's hands
-    /// (`Round::Hand`). False: later.
-    pub fn hand(&mut self, new: Campaign, hands: [bool; 4]) -> bool {
-        self.change(Some(hands), |game| {
-            // (What is this machine's own stays.)
-            let (switches, shelf) = (game.switches, std::mem::take(&mut game.shelf));
-            *game = Campaign {
-                switches,
-                shelf,
-                ..new
-            };
+    /// Another's campaign as it is now (`Round::Hand`). Where one is looking on the map, and the
+    /// mission one reads of, are one's own. False: later.
+    pub fn renew(&mut self, new: Campaign) -> bool {
+        self.change(|game| {
+            let at = (game.picked, game.calendar.here, game.mission);
+            game.renew(new);
+            (game.picked, game.calendar.here, game.mission) = at;
         })
     }
 
-    /// What another player has done with the agents in that one's hands, done to this campaign.
-    /// False: later.
-    pub fn deal(&mut self, deals: &[Deal], hands: [bool; 4]) -> bool {
-        self.change(self.hands, |game| {
-            deals.iter().for_each(|&d| game.deal(d, hands));
-        })
+    /// What another player has done done to this campaign. False: later.
+    pub fn deal(&mut self, deals: &[Deal], seat: Seat) -> bool {
+        // (What is bought at a briefing costs what the mission's words say.)
+        let costs = |t: u8, info: u8, enhance: u8| {
+            let mission = PLACES.get(t as usize)?.mission as u16;
+            let file = brief::words_file(Language::English, mission);
+            brief::costs(
+                &syn_formats::load(&self.setup.dir, &file).ok()?,
+                info,
+                enhance,
+            )
+        };
+        let honest = |d: &&Deal| match **d {
+            Deal::Info(t, had, cost) => costs(t, had, 0).is_some_and(|c| c.0 == cost),
+            Deal::Enhance(t, had, cost) => costs(t, 0, had).is_some_and(|c| c.1 == cost),
+            _ => true,
+        };
+        let deals: Vec<Deal> = deals.iter().filter(honest).copied().collect();
+        self.change(|game| deals.iter().for_each(|&d| game.deal(d, seat)))
     }
 
     /// What has been done here since this was asked last.
@@ -968,8 +995,8 @@ impl Menu {
                 )?))
             }
             Screen::Team => {
-                let signs = load("MLOGOS.DAT")?;
-                Room::Team(Team::new(signs, pen, game, self.hands))
+                let (signs, hands) = (load("MLOGOS.DAT")?, game.hands(self.seat));
+                Room::Team(Team::new(signs, pen, game, hands))
             }
             Screen::Research => Room::Research(Lab::new(load("MLOGOS.DAT")?, pen)),
             Screen::LoadSave => Room::Saves(Saves::new(self.setup.saves.clone(), pen, game, input)),
@@ -1010,6 +1037,9 @@ impl Menu {
             lang,
             mouse: input.mouse,
         };
+        if let Room::Team(team) = room {
+            team.hand(game.hands(self.seat));
+        }
         if calendar {
             self.last_pass = Some(Box::new(Before {
                 page: pen.page.clone(),
@@ -1030,6 +1060,9 @@ impl Menu {
             self.todo.push_back(Op::Pass);
             return Ok(true);
         };
+        if to == Screen::Mission && matches!(self.round, Round::Alone | Round::Match) {
+            self.game.set_out();
+        }
         self.last_pass = None;
         if at_once {
             self.pace = 0;
@@ -1044,9 +1077,9 @@ impl Menu {
             to => to,
         };
         let gone = match (self.round, to) {
-            (Round::Hand, Screen::Team | Screen::Research) => None,
+            (Round::Hand, Screen::Map | Screen::Brief | Screen::Team | Screen::Research) => None,
+            (Round::Hand | Round::Host, Screen::Mission) => Some(Leave::Chosen),
             (Round::Guest | Round::Hand, _)
-            | (Round::Host, Screen::Mission)
             | (Round::Match, Screen::Mission | Screen::MainMenu) => Some(Leave::Lobby),
             _ => None,
         };

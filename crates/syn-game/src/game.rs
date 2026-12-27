@@ -428,6 +428,7 @@ impl Game {
         }
         self.come_up();
         (self.menu.round, self.menu.held) = (self.round(), self.lobby().is_some());
+        self.menu.seat = self.seat();
         let told = self.network_turn(clock);
         let drawn = if self.intro.is_some() {
             self.intro_turn(clock)
@@ -519,7 +520,7 @@ impl Game {
         self.loading = step.leave == Some(Leave::Mission);
         match step.leave {
             Some(Leave::Network) => self.enter_network(),
-            Some(Leave::Lobby) => self.open_lobby(),
+            Some(l @ (Leave::Lobby | Leave::Chosen)) => self.open_lobby(l == Leave::Chosen),
             _ => {}
         }
         if step.show {
@@ -629,7 +630,7 @@ impl Game {
                 self.another_loop();
                 let keys: Vec<u8> = self.down.iter().map(|k| k.byte).collect();
                 menu.hold(&keys, self.held.0, self.held.1);
-                (menu.others, menu.round) = (true, self.round());
+                (menu.others, menu.round, menu.seat) = (true, self.round(), self.seat());
                 self.menu = menu;
                 self.notice = None;
             }

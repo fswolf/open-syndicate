@@ -25,7 +25,7 @@
 > **No game data is included.** You need your own copy of Syndicate. Open Syndicate replaces the
 > game's program, not its world: every map, agent, sound and briefing comes from your copy.
 
-> **0.7.4 is an early test release.** The whole game is in, and its rules have been checked at length
+> **0.8.0 is an early test release.** The whole game is in, and its rules have been checked at length
 > against the original, but few people have played it through yet, and the Windows and macOS builds
 > have been compiled but not played. Save often, and please [report what goes wrong](../../issues).
 
@@ -150,19 +150,21 @@ for two players, one each for four.
   <img src="docs/screenshots/co-op.png" width="800" alt="The first mission of American Revolt played by two: a line over the picture says who has which agents">
 </p>
 
-1. The host presses **Choose a mission** and carries on with their campaign as ever: load a game or begin one,
-   then the map, the briefing, the team. **ACCEPT** there leads back to the lobby. (So does **Esc** on the main
-   menu, with nothing chosen.)
-2. Between missions the others equip their own agents with **Your agents** in the lobby: mods, weapons,
-   reloads, or another agent from the roster in the place of one of theirs. **RESEARCH** is there too. **ACCEPT**
-   leads back to the lobby. It can be done while the host is choosing.
-3. The others press **Ready**, and the host's **Begin** takes everybody along. It doesn't begin before everybody
+1. The host presses **Choose mission** first, and loads a campaign or begins one on the main menu. **Esc** there
+   leads back to the lobby.
+2. From then on any of you can **Choose mission**: the map, the briefing, the team, and **ACCEPT** makes it the
+   next one for everybody. If two of you choose, the last **ACCEPT** counts.
+3. **Your agents** in the lobby is where each of you equips their own: mods, weapons, reloads, or another agent
+   from the roster in the place of one of yours. **RESEARCH** is there too. Nobody can touch another player's agents, the
+   host included, but you can drag a weapon onto a partner's to hand it over. An agent left at home
+   (right click on the place) is anybody's to put back in.
+4. The others press **Ready**, and the host's **Begin** takes everybody along. It doesn't begin before everybody
    is back in the lobby.
-4. You see each other's agents and their health, but only order your own about. A click on a partner's agent
+5. You see each other's agents and their health, but only order your own about. A click on a partner's agent
    follows it, and a right click on its box looks at it.
 
 Money and research are shared: what one of you spends is gone for all, and shows on everybody's screen at once.
-It stays the host's campaign: the map, who is in the team and the save are theirs. The others see the same
+It stays the host's campaign: loading and saving are theirs. The others see the same
 debriefing and are then back in the lobby. Their own campaigns stay as they were.
 
 - There's no pausing. When the mission is won it goes on until everybody has pressed **Space**.
@@ -324,6 +326,8 @@ been compared with the original far more than it has been played, so reports are
 - See-through buildings, smooth movement, the glow of fires, the Persuadertron's range, the clearer font, and the pointer and highlights that follow the mouse at
   once. All of them can be turned off.
 - The options (F12), and the picture's scaling.
+- **ACCEPT** on the company's screen keeps a logo or a name you haven't pressed **OK** on. The original drops it
+  without a word.
 - **F10**, the original's instant way out, does nothing unless you turn it on.
 - Multiplayer goes over TCP/IP and waits for nobody; the original wanted NetBIOS, and stood still for
   whoever was slowest. Playing the campaign together is all new.
@@ -372,7 +376,7 @@ cargo run --release -p syn-game -- ~/Games/syndicate   # or give it the folder
 Without sound: `cargo run --release -p syn-game --no-default-features`.
 
 **Packages.** Every push to `main` builds the Linux, Windows and macOS packages on GitHub Actions
-(download them from the run's page), and pushing a tag like `v0.7.4` publishes them as a release.
+(download them from the run's page), and pushing a tag like `v0.8.0` publishes them as a release.
 To make them on your own Linux machine:
 
 ```sh

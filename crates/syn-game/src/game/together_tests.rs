@@ -75,23 +75,32 @@ fn in_it(g: &Game) -> bool {
     g.mission.as_ref().is_some_and(|m| m.world.tick > 5)
 }
 
+/// The campaign with the first mission there is to go to read of, and where that is.
+fn gone_to(g: &Game) -> (Campaign, String) {
+    let mut c = g.menu.game.clone();
+    let n = (1..=50).find(|&n| c.can_choose(n)).unwrap();
+    let mut there = c.clone();
+    assert!(there.set_out_to(n));
+    (c.mission, c.picked, c.calendar.here) = (n, there.picked, there.picked);
+    (c, parcel::place(n).unwrap())
+}
+
 /// The host at the team's screen, on the way to mission 1, presses ACCEPT.
 fn choose(a: &mut Game, others: &mut [&mut Game]) {
     let mut all = vec![a];
     all.extend(others.iter_mut().map(|g| &mut **g));
     if open(all[0]) {
-        all[0].act(Act::Team);
+        all[0].act(Act::Choose);
     }
     assert!(!open(all[0]));
-    let mut campaign = all[0].menu.game.clone();
-    (campaign.mission, campaign.picked, campaign.calendar.here) = (1, 9, 9);
+    let (campaign, there) = gone_to(all[0]);
     all[0].come_in(Entry::Team, campaign);
     until(&mut all, "the team", |g| {
         g[0].menu.screen() == Screen::Team && g[0].menu.listens()
     });
     tap(all[0], ENTER);
     until(&mut all, "the lobby", |g| {
-        g.iter().all(|g| mission(g) == "Western Europe")
+        g.iter().all(|g| mission(g) == there)
     });
     // The keys are at Begin, and stay where they are put.
     let at = |g: &Game| {
@@ -107,7 +116,7 @@ fn choose(a: &mut Game, others: &mut [&mut Game]) {
     for _ in 0..5 {
         all[0].turn();
     }
-    assert_eq!(at(all[0]), Some(Act::Team));
+    assert_eq!(at(all[0]), Some(Act::Choose));
     all[0].lobby_key(Key::Before);
 }
 
@@ -215,7 +224,7 @@ fn a_mission_is_chosen_won_and_the_campaign_goes_on() {
 fn the_host_goes_to_the_campaign_and_back() {
     let Some((mut a, mut b)) = two() else { return };
     assert!(a.choosing());
-    a.act(Act::Team);
+    a.act(Act::Choose);
     assert!(!a.choosing() && !open(&a));
     until(&mut [&mut a, &mut b], "the menu", |g| {
         g[0].menu.screen() == Screen::MainMenu && g[0].menu.listens()
@@ -274,13 +283,21 @@ fn the_host_thinks_again_and_leaves() {
     let Some((mut a, mut b)) = two() else { return };
     let before = a.menu.game.calendar.count;
     choose(&mut a, &mut [&mut b]);
-    // Back to the team: nothing is chosen any more, and it can be again.
-    a.act(Act::Team);
+    // Back to the campaign: it stays chosen, unless it can be gone to no more.
+    a.act(Act::Choose);
+    until(&mut [&mut a, &mut b], "her at the menu", |g| {
+        shown(g[0], Screen::MainMenu) && notes(g[1])[0].ends_with("getting ready")
+    });
+    assert_eq!(mission(&b), "Western Europe");
+    let count = a.menu.game.calendar.count;
+    assert!(count >= before && count < before + 400, "{count}");
+    let t = a.menu.game.calendar.territories[9];
+    a.menu.game.calendar.territories[9].owner = 0;
+    a.menu.game.calendar.territories[9].mood = 100;
     until(&mut [&mut a, &mut b], "it taken back", |g| {
         mission(g[1]) == "Not chosen yet"
     });
-    let count = a.menu.game.calendar.count;
-    assert!(count >= before / 3 * 3 && count < before + 400, "{count}");
+    a.menu.game.calendar.territories[9] = t;
     choose(&mut a, &mut [&mut b]);
     // One agent is not enough for two.
     a.menu.game.team_count = 1;
@@ -295,8 +312,8 @@ fn the_host_thinks_again_and_leaves() {
     // The campaign goes on, played alone.
     assert_eq!(a.round(), Round::Alone);
     a.act(Act::Close);
-    until(&mut [&mut a], "the team", |g| {
-        g[0].menu.screen() == Screen::Team
+    until(&mut [&mut a], "the menu", |g| {
+        g[0].menu.screen() == Screen::MainMenu && g[0].menu.listens()
     });
     assert!(!a.choosing() && a.menu.game.mission == 1);
     // Out of it altogether.
@@ -418,7 +435,7 @@ fn a_campaign_is_saved_and_gone_on_with_another_day() {
         let Some((mut a, mut b)) = pair() else {
             unreachable!()
         };
-        a.act(Act::Team);
+        a.act(Act::Choose);
         // (*American Revolt* gives the player this one from the start.)
         let new = Campaign::start_of(edition).calendar.territories[9].owner;
         assert_eq!(new == 0, edition == Edition::Revolt);
@@ -534,9 +551,9 @@ fn the_guest_equips_his_own_agents_from_the_shared_money() {
     let Some((mut a, mut b)) = two() else { return };
     // Before Ann has begun one there is nothing to be done.
     assert_eq!(buttons(&b), [Act::Ready, Act::Leave]);
-    a.act(Act::Team);
+    a.act(Act::Choose);
     until(&mut [&mut a, &mut b], "a campaign", |g| {
-        buttons(g[1]) == [Act::Ready, Act::Team, Act::Leave]
+        buttons(g[1]) == [Act::Ready, Act::Choose, Act::Team, Act::Leave]
     });
     assert!(notes(&b)[1].ends_with("agents 3 and 4  \u{00B7}  not ready"));
     b.act(Act::Ready);
@@ -559,13 +576,16 @@ fn the_guest_equips_his_own_agents_from_the_shared_money() {
         (gun, (0, 0))
     );
     assert_eq!(all[0].menu.game.calendar.money, start - 250);
-    // Ann's agents are not his to pick, nor is who comes along.
+    // Ann's agents are not his to pick, nor to leave at home.
     press(all, 1, PLACE[0]);
     buy(all, 1, MODS, LEGS);
-    let at = (PLACE[3].0 / 2, PLACE[3].1 / 2);
-    all[1].button(Button::Right, true, at);
-    all[1].button(Button::Right, false, at);
-    pass(all);
+    let right = |g: &mut [&mut Game], who: usize, at: (u16, u16)| {
+        let at = (at.0 / 2, at.1 / 2);
+        g[who].button(Button::Right, true, at);
+        g[who].button(Button::Right, false, at);
+        pass(g);
+    };
+    right(all, 1, PLACE[0]);
     same(all[0], all[1]);
     assert_eq!([0, 1, 2, 3].map(|n| legs(all[0], n)), [0, 0, 1, 0]);
     assert_eq!(all[0].menu.game.placed(), [true; 4]);
@@ -589,8 +609,24 @@ fn the_guest_equips_his_own_agents_from_the_shared_money() {
     );
     // The money is enough for one pair of legs, and both press at once: one has them, and the
     // other sees it.
-    all[0].at_team_again();
+    let game = all[0].menu.game.clone();
+    all[0].come_in(Entry::Team, game);
     until(all, "Ann's team", |g| shown(g[0], Screen::Team));
+    // (His are not hers either, though the campaign is.)
+    let before = all[0].menu.game.clone();
+    for place in [PLACE[2], PLACE[3]] {
+        right(all, 0, place);
+        press(all, 0, place);
+        press(all, 0, SECOND);
+        press(all, 0, BUY);
+    }
+    assert!(all[0].menu.game.rosters == before.rosters);
+    // One of his own can stay at home, and comes along again.
+    right(all, 1, PLACE[3]);
+    same(all[0], all[1]);
+    assert_eq!(all[0].menu.game.placed(), [true, true, true, false]);
+    right(all, 1, PLACE[3]);
+    assert_eq!(all[0].menu.game.placed(), [true; 4]);
     press(all, 1, PLACE[3]);
     for who in [0, 1] {
         press(all, who, MODS);
@@ -624,7 +660,7 @@ fn the_guest_equips_his_own_agents_from_the_shared_money() {
     let [host, guest] = &mut *all;
     choose_alone(host, guest);
     until(all, "him told", |g| {
-        line(g[1]) == "Ann has chosen Western Europe, and waits."
+        line(g[1]) == "The next mission is Western Europe."
     });
     assert!(notes(all[0])[1].ends_with("getting ready"));
     all[0].act(Act::Begin);
@@ -661,11 +697,11 @@ fn the_guest_equips_his_own_agents_from_the_shared_money() {
     });
 }
 
-/// Whose the agents are goes by who is there and who is in the team; and all that ends well.
+/// Whose the agents are goes by who is there and who is in the team.
 #[test]
-fn the_guest_is_sent_back_when_there_is_no_agent_for_him() {
+fn whose_they_are_changes_with_who_is_there() {
     let Some((mut a, mut b)) = two() else { return };
-    a.act(Act::Team);
+    a.act(Act::Choose);
     until(&mut [&mut a, &mut b], "a campaign", |g| {
         buttons(g[1]).contains(&Act::Team)
     });
@@ -680,38 +716,109 @@ fn the_guest_is_sent_back_when_there_is_no_agent_for_him() {
         people(g[2]) == 3
     });
     let all = &mut [&mut *a, &mut *b, &mut *c];
-    pass(all);
-    let his = |g: &Game| g.shared().unwrap().seen.1;
-    assert_eq!(his(all[1]), [false, false, true, false]);
-    assert_eq!(his(all[2]), [false, false, false, true]);
-    // Ann takes all but one out of the team.
+    let own = |g: &Game| g.menu.game.hands(g.menu.seat);
+    until(all, "the third his", |g| {
+        own(g[1]) == [false, false, true, false] && line(g[1]).starts_with("Agent 3 is yours.")
+    });
+    assert_eq!(own(all[0]), [true, true, false, false]);
+    // Ann takes all but one out of the team: whoever wants to puts one in again.
     let game = &mut all[0].menu.game;
     for place in [1, 2, 3] {
         let row = game.slots[place] as usize;
         game.rosters[0][row].place = 0;
     }
     game.team_count = 1;
-    until(all, "Bob in the lobby", |g| open(g[1]));
-    assert_eq!(
-        said(all[1]),
-        "There is no agent for you in the team any more."
-    );
-    all[1].act(Act::Team);
-    assert_eq!(said(all[1]), "There is no agent for you in the team yet.");
-    assert!(open(all[1]) && notes(all[1])[1].contains("no agent yet"));
+    until(all, "nobody his", |g| {
+        own(g[1]) == [false, true, true, true] && line(g[1]) == "ACCEPT: the lobby"
+    });
+    let at = (PLACE[2].0 / 2, PLACE[2].1 / 2);
+    all[1].button(Button::Right, true, at);
+    all[1].button(Button::Right, false, at);
+    until(all, "him with one", |g| {
+        g[0].menu.game.placed() == [true, false, true, false]
+    });
+    until(all, "it his", |g| {
+        line(g[1]).starts_with("Agent 3 is yours.")
+    });
     // And the host's program ends while somebody is at it.
-    let game = &mut all[0].menu.game;
-    for place in [1, 2, 3] {
-        let row = game.slots[place] as usize;
-        game.rosters[0][row].place = place as u8 + 1;
-    }
-    game.team_count = 4;
-    pass(all);
-    all[1].act(Act::Team);
-    until(all, "the team", |g| shown(g[1], Screen::Team));
     drop((a, c));
     until(&mut [&mut b], "the end", |g| open(g[0]) && self::own(g[0]));
     assert_eq!(said(&b), "The host has closed the game.");
+}
+
+/// The button BRIEF on the map, ACCEPT and INFO in the briefing, and more tax for a territory.
+const BRIEF: (u16, u16) = (80, 359);
+const INFO: (u16, u16) = (560, 133);
+const MORE: (u16, u16) = (0x1BA, 0x162);
+/// A territory by Western Europe, and where it is.
+const NEXT: (u8, (u16, u16)) = (4, (356, 60));
+
+/// Bob goes from the lobby over the map to a mission, and it is the one they play.
+#[test]
+fn the_guest_chooses_the_mission() {
+    let Some((mut a, mut b)) = two() else { return };
+    a.act(Act::Choose);
+    until(&mut [&mut a, &mut b], "a campaign", |g| {
+        buttons(g[1]).contains(&Act::Choose)
+    });
+    // Ann has Western Europe already, and so its neighbours can be gone to.
+    let game = &mut a.menu.game;
+    game.calendar.territories[9].owner = 0;
+    game.calendar.territories[9].mood = 100;
+    game.picked = 9;
+    let (money, tax) = (game.calendar.money, game.calendar.territories[9].next_tax);
+    let all = &mut [&mut *a, &mut *b];
+    pass(all);
+    all[1].act(Act::Choose);
+    until(all, "the map", |g| shown(g[1], Screen::Map));
+    assert_eq!(all[1].menu.game.picked, 9);
+    // The taxes are everybody's.
+    press(all, 1, MORE);
+    assert_eq!(all[0].menu.game.calendar.territories[9].next_tax, tax + 1);
+    // He looks elsewhere than she does, whatever she does meanwhile.
+    press(all, 1, NEXT.1);
+    assert_eq!(all[1].menu.game.picked, NEXT.0);
+    all[0].menu.game.calendar.money -= 1;
+    pass(all);
+    assert_eq!(
+        (all[0].menu.game.picked, all[1].menu.game.picked),
+        (9, NEXT.0)
+    );
+    assert_eq!(all[1].menu.game.calendar.money, money - 1);
+    press(all, 1, BRIEF);
+    until(all, "the briefing", |g| shown(g[1], Screen::Brief));
+    press(all, 1, INFO);
+    pass(all);
+    let info = |g: &Game| g.menu.game.info[NEXT.0 as usize];
+    assert_eq!((info(all[0]), info(all[1])), (1, 1));
+    assert!(all[0].menu.game.calendar.money < money - 1);
+    assert_eq!(
+        all[0].menu.game.calendar.money,
+        all[1].menu.game.calendar.money
+    );
+    tap(all[1], ENTER);
+    until(all, "the team", |g| shown(g[1], Screen::Team));
+    assert_eq!(mission(all[1]), "");
+    tap(all[1], ENTER);
+    let there = parcel::place(all[1].menu.game.mission).unwrap();
+    until(all, "it chosen", |g| mission(g[1]) == there);
+    // Ann hears of it on her menu, and goes to the lobby.
+    until(all, "her told", |g| {
+        line(g[0]) == format!("The next mission is {there}.")
+    });
+    tap(all[0], ESCAPE);
+    assert!(open(all[0]) && mission(all[0]) == there);
+    until(all, "her back", |g| notes(g[1])[0].ends_with("hosting"));
+    begin(&mut a, &mut b);
+    same_turn(&mut a, &mut b);
+    for g in [&a, &b] {
+        let game = &g.menu.game;
+        assert_eq!((game.picked, game.calendar.here), (NEXT.0, NEXT.0));
+        assert_eq!(
+            parcel::place(g.mission.as_ref().unwrap().number),
+            Some(there.clone())
+        );
+    }
 }
 
 /// In *American Revolt* it is the same, and so it is after a mission: from the debriefing to the
@@ -770,12 +877,9 @@ fn after_a_mission_of_the_data_disk_too() {
 
 /// The host at ACCEPT, wherever the other is.
 fn choose_alone(a: &mut Game, b: &mut Game) {
-    let mut campaign = a.menu.game.clone();
-    (campaign.mission, campaign.picked, campaign.calendar.here) = (1, 9, 9);
+    let (campaign, there) = gone_to(a);
     a.come_in(Entry::Team, campaign);
     until(&mut [a, b], "her team", |g| shown(g[0], Screen::Team));
     tap(a, ENTER);
-    until(&mut [a, b], "her in the lobby", |g| {
-        mission(g[0]) == "Western Europe"
-    });
+    until(&mut [a, b], "her in the lobby", |g| mission(g[0]) == there);
 }

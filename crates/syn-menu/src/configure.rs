@@ -7,12 +7,17 @@
 //! the same thing is changed once more. All of it is the player's only with
 //! ACCEPT; MENU forgets it.
 //!
+//! The port's own: ACCEPT settles what is being changed, too, and counts wherever its button is
+//! drawn. The original gives the player only what OK has settled before, says nothing of the
+//! rest, does nothing at all while a name is typed, and has both its buttons narrower than they
+//! look: a company was easily lost there, and then missing in the saved game.
+//!
 //! The loop has no calendar in it: no time goes by here.
 
 use crate::campaign::{Campaign, Name};
 use crate::input::{key, Input};
 use crate::page::{inside, outline, sign};
-use crate::pen::{Pen, CANCEL_WORD, LETTERS, TOLD, UNLIT};
+use crate::pen::{Pen, ACCEPT, CANCEL_WORD, LETTERS, MENU, TOLD, UNLIT};
 use crate::typing::Line;
 use crate::world::COLOURS;
 use crate::Screen;
@@ -72,10 +77,8 @@ const ENTER_NAME: Phrase = phrase![
 ];
 const OK_WORD: Phrase = phrase!["OK", "OK", "OK", "OK", "OK"];
 
-/// The places a click counts in, as the code compares them. ACCEPT's and
-/// MENU's are narrower than the buttons drawn.
-const ACCEPT: [u16; 4] = [0x2E, 0x15A, 0x90, 0x172];
-const MENU: [u16; 4] = [0x1F4, 0x15A, 0x256, 0x172];
+/// The places a click counts in, as the code compares them. (It has ACCEPT from 0x2E to 0x90 and
+/// MENU from 0x1F4 to 0x256; here they are the buttons.)
 const OK: [u16; 4] = [0x122, 0x78, 0x1A2, 0x90];
 const CANCEL: [u16; 4] = [0x1DA, 0x78, 0x25A, 0x90];
 /// The menu's three lines, with their words' heights.
@@ -340,10 +343,11 @@ impl Configure {
         }
         let clicked = |input: &Input, r| input.click && inside(input.at, r);
         if clicked(input, ACCEPT) || input.keys[key::ENTER] {
-            // Not while a name is typed.
-            if self.person.open || self.company.open {
+            // Not by the key while a name is typed.
+            if !clicked(input, ACCEPT) && (self.person.open || self.company.open) {
                 input.keys[key::ENTER] = false;
             } else {
+                self.settle();
                 self.accept(game);
                 gone = true;
             }
@@ -357,6 +361,16 @@ impl Configure {
             self.click(input.at);
         }
         gone
+    }
+
+    /// What is being changed is as it is tried now.
+    fn settle(&mut self) {
+        match self.mode {
+            Mode::Logo => self.settled = self.tried,
+            Mode::Person => self.person.settle(),
+            Mode::Company => self.company.settle(),
+            Mode::Menu => {}
+        }
     }
 
     /// 0x17CC2: what is settled is the player's. The other player who has the
@@ -412,12 +426,7 @@ impl Configure {
         }
         // 0x180BA: OK and CANCEL.
         if inside(at, OK) {
-            match self.mode {
-                Mode::Logo => self.settled = self.tried,
-                Mode::Person => self.person.settle(),
-                Mode::Company => self.company.settle(),
-                Mode::Menu => {}
-            }
+            self.settle();
         } else if !inside(at, CANCEL) {
             return;
         }
@@ -527,7 +536,7 @@ mod tests {
         for _ in 0..3 {
             s.click(0x1C0, 0x40);
         }
-        // Tried only: ACCEPT gives what is settled, which is as it was.
+        // Tried only.
         assert_eq!((s.screen.tried.0, s.screen.settled.0), (3, 0));
         // Enter settles it; Enter again is ACCEPT.
         assert!(!s.key(key::ENTER));
@@ -545,9 +554,6 @@ mod tests {
         s.game.looks[0].company.0[0] = 0;
         s.click(440, 99);
         s.letters("abc");
-        // Not left while a name is typed, by the button or the key.
-        assert!(!s.click(0x40, 0x160));
-        assert_eq!(s.screen.mode, Mode::Company);
         // CANCEL keeps what was typed for the next time.
         s.click(0x1E0, 0x80);
         assert_eq!(
@@ -570,6 +576,47 @@ mod tests {
         assert_eq!(s.screen.mode, Mode::Menu);
         assert!(s.key(key::ESCAPE));
         assert_eq!(s.company(), b"ABCD");
+    }
+
+    /// Nothing that is on the screen is lost by ACCEPT, without OK before it.
+    #[test]
+    fn accept_takes_what_is_being_changed() {
+        let mut s = At::new(Campaign::start());
+        s.click(440, 99);
+        s.letters("acme");
+        // (Its left end, which the original does not look at.)
+        assert!(s.click(0x12, 0x160));
+        assert_eq!(s.company(), b"ACME");
+        let mut s = At::new(s.game);
+        s.click(440, 123);
+        s.letters("ryan");
+        assert!(s.click(0x40, 0x160));
+        assert_eq!(s.game.looks[0].person.letters(), b"RYAN");
+        let mut s = At::new(s.game);
+        s.click(440, 75);
+        s.click(0x1C0, 0x40);
+        s.click(0x1C0, 0x60);
+        assert!(s.click(0x40, 0x160));
+        let look = &s.game.looks[0];
+        assert_eq!((look.colour, look.sign), (1, 1));
+        assert_eq!(s.company(), b"ACME");
+        // What was cancelled is not taken, nor anything by MENU.
+        let mut s = At::new(s.game);
+        s.click(440, 99);
+        s.letters("x");
+        s.click(0x1E0, 0x80);
+        assert!(s.click(0x40, 0x160));
+        assert_eq!(s.company(), b"ACME");
+        let mut s = At::new(s.game);
+        s.click(440, 99);
+        s.letters("x");
+        assert!(s.click(0x270, 0x160));
+        assert_eq!(s.company(), b"ACME");
+        // And it is in the saved game.
+        let file = crate::record::write(&s.game, &[0; 20]);
+        let mut got = Campaign::start();
+        crate::record::read(&mut got, &file).unwrap();
+        assert_eq!(got.looks, s.game.looks);
     }
 
     #[test]

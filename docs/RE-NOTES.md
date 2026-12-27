@@ -1968,6 +1968,8 @@ to the menu and *leaves what was tried*, which is there again next time. ACCEPT
 sign +0x10, the names +0x11 and +0x23, each to its 0 — what was behind that
 stays. If the colour is another player's, that one gets the colour the player
 had. While a name is typed ACCEPT does nothing. MENU or Escape forgets all.
+**Not so in the port since 0.8.0:** ACCEPT settles what is being changed as well, and both buttons count wherever they are drawn. Saved
+games turned up without a company in them: colour and logo picked by the arrows and then ACCEPT, without OK, are lost without a word.
 
 **Its places** are compared in the code, not in a table: ACCEPT counts from
 0x2E to 0x90 and MENU from 0x1F4 to 0x256, narrower than the buttons drawn; the
@@ -2561,7 +2563,13 @@ is in one module now, `syn_menu::deal`, with a word for each (`Deal`); the scree
 * **Until it is back** the player's own machine shows the campaign as last heard of with what has been done since laid over it
   (`Client::pending`); what the owner would not do is gone again with the next that comes.
 * **A thing held by the mouse** is in nobody's hands in the original's records: nothing is changed or sent while there is one.
-* The days, the taxes and research's hours go by at the owner's alone. Who comes along is the owner's to say (the right button on a place).
+* The days, the taxes and research's hours go by at the owner's alone.
+* **Since 0.8.0** (protocol 6) the map and the briefing are everybody's too: taxes, INFO and ENHANCE (at the price in the mission's words, which the
+  owner's machine reads again), and the mission: the last ACCEPT of anybody's. Where one is looking on the map is one's own. The mission is a number in
+  the lobby; what ACCEPT does to the campaign (0x1FF6A, `Campaign::set_out_to`) is done by every machine alike as it begins.
+* Since then the owner, too, has only the agents that are dealt to that player in hand. The four places are the players' whoever comes along: a third who stays
+  at home makes nobody's agent another's (`together::deal`; before, those who came were dealt out anew). A place nobody fills is open to all. A thing can
+  be handed to another's agent, as the mouse carries it.
 * **Begin** waits until everybody is back in the lobby (`Someone::busy`), from the debriefing as well.
 
 Who walks out of a match that is not decided still has COMPLETED in the debriefing, and the pictures of a mission won: that is the original's

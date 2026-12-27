@@ -61,17 +61,31 @@ impl Hand {
     }
 }
 
-/// The agents dealt out: as many to each as can be, those left over to the first,
-/// each player's next to one another.
+/// The agents dealt out: the four places are the players', as many to each as can be, those left
+/// over to the first, each player's next to one another — whoever of the four comes along, so
+/// that nobody's agent becomes another's because a third stays at home. Who would have nobody by
+/// that gets the last agent of whoever has the most.
 fn deal(places: &[usize], players: usize) -> [Option<u8>; 4] {
     let mut owner = [None; 4];
+    let few = places.len() < players;
     for (k, &place) in places.iter().enumerate() {
         // (Fewer than there are players: one each, to the first of them.)
-        let n = match places.len() < players {
-            true => k,
-            false => k * players / places.len(),
-        };
+        let n = if few { k } else { place * players / 4 };
         owner[place] = Some(n as u8);
+    }
+    let has = |owner: &[Option<u8>; 4], n: usize| {
+        let own = owner.iter().filter(|&&o| o == Some(n as u8));
+        own.count()
+    };
+    for n in (0..players).filter(|_| !few) {
+        if has(&owner, n) == 0 {
+            // (The first of those who have as many as each other.)
+            let most = (0..players).rev().max_by_key(|&m| has(&owner, m));
+            let last = owner.iter().rposition(|&o| o == most.map(|m| m as u8));
+            if let Some(place) = last {
+                owner[place] = Some(n as u8);
+            }
+        }
     }
     owner
 }

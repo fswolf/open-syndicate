@@ -179,7 +179,7 @@ fn two_play_a_match_and_come_back_with_their_companies() {
         g.iter().all(|g| g.menu.screen() == Screen::Debrief)
     });
     for g in [&mut a, &mut b] {
-        g.open_lobby();
+        g.open_lobby(false);
     }
     until(&mut [&mut a, &mut b], "the lobby", |g| {
         g.iter().all(|g| people(g) == 2)
@@ -497,8 +497,14 @@ fn a_random_walk_through_it_all() {
             g.ask_key(key);
         } else if g.networked() && !g.in_mission() && any(3) > 0 {
             // (The team's screen and research have most of what is there to do with the mouse.)
-            // (Its tabs, lists, PURCHASE, RESEARCH, the places, what is carried.)
-            const THERE: [(u16, u16); 12] = [
+            // (Its tabs, lists, PURCHASE, RESEARCH, the places, what is carried; of the map two
+            // territories and more tax; INFO; and ACCEPT, which is BRIEF.)
+            const THERE: [(u16, u16); 17] = [
+                (40, 179),
+                (178, 30),
+                (157, 48),
+                (221, 177),
+                (280, 66),
                 (40, 151),
                 (40, 165),
                 (280, 60),

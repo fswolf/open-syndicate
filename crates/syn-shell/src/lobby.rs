@@ -78,6 +78,7 @@ pub enum Act {
     /// Out of the overlay, with the connection kept: to the team's screen, or to choose the
     /// campaign's mission.
     Team,
+    Choose,
     /// Out of the lobby.
     Leave,
     Ready,

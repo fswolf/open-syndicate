@@ -15,9 +15,12 @@ use syn_engine::research::{Research, DONE};
 use syn_engine::rng::Rng;
 use syn_engine::start::Start;
 use syn_engine::tallies::Tallies;
+use syn_engine::together;
 use syn_engine::{Edition, World};
 
 use crate::saves::Shelf;
+use crate::world::PLACES;
+use syn_engine::calendar::NEIGHBOURS;
 
 /// A name somebody typed, as the original keeps it: 18 bytes, a 0 after the
 /// last letter, and behind that what was there before.
@@ -41,6 +44,15 @@ pub struct Look {
     /// +0x11: the player's own name; +0x23: the company's.
     pub person: Name,
     pub company: Name,
+}
+
+/// Of how many who play a campaign together, and which of them.
+pub type Seat = (usize, usize);
+
+/// Where a mission is.
+fn territory(mission: u16) -> Option<u8> {
+    let t = PLACES.iter().position(|p| p.mission as u16 == mission)?;
+    Some(t as u8)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,6 +221,69 @@ impl Campaign {
             rich: false,
             shelf: Shelf::default(),
         }
+    }
+
+    /// 0x28D60: whether a territory can be gone to: not one the player
+    /// has (unless it is up in arms, its mood 255); the one with mission 1;
+    /// one up in arms; one next to one the player has in peace.
+    pub(crate) fn can_go(&self, t: u8) -> bool {
+        let local = self.calendar.local;
+        let has = |t: usize| {
+            let r = self.calendar.territories[t];
+            r.owner == local && r.mood != 0xFF
+        };
+        if self.all_open {
+            return true;
+        }
+        if has(t as usize) {
+            return false;
+        }
+        if PLACES[t as usize].mission == 1 || self.calendar.territories[t as usize].mood == 0xFF {
+            return true;
+        }
+        (0..50).any(|b| has(b) && NEIGHBOURS[b].iter().any(|&n| n.wrapping_sub(1) == t))
+    }
+
+    /// Whether this mission's territory can be.
+    pub fn can_choose(&self, mission: u16) -> bool {
+        territory(mission).is_some_and(|t| self.can_go(t))
+    }
+
+    /// 0x1FF6A, the team's ACCEPT: the day gone on is noted, and the day's count made a
+    /// mission's, whose day is a third as long.
+    pub(crate) fn set_out(&mut self) {
+        let c = &mut self.calendar;
+        self.went = (c.year as u32).wrapping_mul(365).wrapping_add(c.day as u32);
+        c.count /= 3;
+    }
+
+    /// The same to a mission that somebody else may have chosen: as if the player here had gone
+    /// to its territory. Whether there is such a one.
+    pub fn set_out_to(&mut self, mission: u16) -> bool {
+        let Some(t) = territory(mission) else {
+            return false;
+        };
+        (self.picked, self.calendar.here, self.mission) = (t, t, mission);
+        self.set_out();
+        true
+    }
+
+    /// The same campaign as its owner has it now. What is this machine's own stays.
+    pub fn renew(&mut self, new: Campaign) {
+        let (switches, shelf) = (self.switches, std::mem::take(&mut self.shelf));
+        *self = Campaign {
+            switches,
+            shelf,
+            ..new
+        };
+    }
+
+    /// The places of the team that a player can do something with: those whose agents are that
+    /// one's in the next mission, and those nobody goes along in.
+    pub fn hands(&self, (players, n): Seat) -> [bool; 4] {
+        let placed = self.placed();
+        let own = together::hands(placed, players, n);
+        std::array::from_fn(|k| own[k] || !placed[k])
     }
 
     /// The places of the team that an agent goes along in.

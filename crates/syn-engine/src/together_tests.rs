@@ -6,7 +6,7 @@ use crate::{
     orders_tests::{man, person},
     testing::flat,
     thing::flag,
-    together::ENOUGH,
+    together::{hands, ENOUGH},
     World,
 };
 
@@ -51,6 +51,27 @@ fn the_agents_are_dealt_out_evenly_and_side_by_side() {
     assert_eq!(of(4, 3), [Some(0), Some(0), Some(1), Some(2)]);
     assert_eq!(of(4, 4), [Some(0), Some(1), Some(2), Some(3)]);
     assert_eq!(of(3, 2), [Some(0), Some(0), Some(1), None]);
+    // Whoever stays at home, the others are whose they were; but nobody is without.
+    let placed = |places: [usize; 4]| places.map(|p| p != 0);
+    assert_eq!(hands(placed([1, 1, 0, 1]), 2, 1), placed([0, 0, 0, 1]));
+    assert_eq!(hands(placed([0, 1, 1, 1]), 2, 0), placed([0, 1, 0, 0]));
+    assert_eq!(hands(placed([1, 1, 0, 0]), 2, 0), placed([1, 0, 0, 0]));
+    assert_eq!(hands(placed([1, 1, 0, 0]), 2, 1), placed([0, 1, 0, 0]));
+    assert_eq!(hands(placed([0, 0, 1, 1]), 2, 0), placed([0, 0, 0, 1]));
+    assert_eq!(hands(placed([1, 1, 1, 0]), 3, 2), placed([0, 1, 0, 0]));
+    for players in 1..=4 {
+        for team in 0..16 {
+            let placed: [bool; 4] = std::array::from_fn(|k| team >> k & 1 != 0);
+            let all: Vec<_> = (0..players).map(|n| hands(placed, players, n)).collect();
+            // Every agent is somebody's, and nobody has none while another has two.
+            for k in 0..4 {
+                assert_eq!(all.iter().filter(|h| h[k]).count(), placed[k] as usize);
+            }
+            let of = all.iter().map(|h| h.iter().filter(|&&o| o).count());
+            let (least, most) = (of.clone().min().unwrap(), of.max().unwrap());
+            assert!(least > 0 || most < 2, "{placed:?} {players}");
+        }
+    }
     // One too few: somebody has nobody.
     assert_eq!(of(1, 2), [Some(0), None, None, None]);
     // Each begins with the first of its own selected.

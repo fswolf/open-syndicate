@@ -18,8 +18,8 @@
 //! main menu, RESEARCH to research.
 //!
 //! What is done to the campaign is in `deal`. The port's own: the screen can be another
-//! player's, on a copy of the campaign, who has the agents of some of the places in hand
-//! (`hands`) and does nothing with the rest.
+//! player's, on a copy of the campaign, or its owner's with others there: each has the agents of
+//! some of the places in hand (`hands`) and does nothing with the rest.
 
 use syn_engine::language::Phrase;
 use syn_engine::newgame::Recruit;
@@ -115,9 +115,8 @@ pub struct Team {
     /// The team's place picked.
     place: u8,
     passes: u16,
-    /// The places whose agents are this player's to do something with; none: all of them, and
-    /// who is in the team is, too.
-    hands: Option<[bool; 4]>,
+    /// The places whose agents are this player's to do something with.
+    hands: [bool; 4],
     /// What has been done, until it is taken from here.
     pub(crate) deals: Vec<Deal>,
 }
@@ -147,16 +146,11 @@ fn shots_bar(pen: &mut Pen, at: (i32, i32), full: i16, shots: i16) {
 
 impl Team {
     /// 0x1FBC0's start. `signs` is MLOGOS.DAT.
-    pub fn new(
-        signs: Vec<u8>,
-        pen: &mut Pen,
-        game: &mut Campaign,
-        hands: Option<[bool; 4]>,
-    ) -> Team {
+    pub fn new(signs: Vec<u8>, pen: &mut Pen, game: &mut Campaign, hands: [bool; 4]) -> Team {
         let roster = &game.rosters[game.calendar.local as usize];
         let placed = |i: usize| roster[game.slots[i] as usize].place != 0;
         game.team_count = (0..4).filter(|&i| placed(i)).count() as u8;
-        let own = |i: usize| placed(i) && hands.is_none_or(|h| h[i]);
+        let own = |i: usize| placed(i) && hands[i];
         let place = (0..4).find(|&i| own(i)).unwrap_or(0) as u8;
         pen.title(TITLE);
         Team {
@@ -184,11 +178,11 @@ impl Team {
     }
 
     fn own(&self, place: u8) -> bool {
-        self.hands.is_none_or(|h| h[place as usize])
+        self.hands[place as usize]
     }
 
     /// Whose the places are now. One that is this player's no more is left for one that is.
-    pub(crate) fn hand(&mut self, hands: Option<[bool; 4]>) {
+    pub(crate) fn hand(&mut self, hands: [bool; 4]) {
         self.hands = hands;
         if !self.own(self.place) {
             self.place = (0..4).find(|&i| self.own(i)).unwrap_or(self.place);
@@ -238,6 +232,8 @@ impl Team {
         let gear = Gear::of(game.edition());
         let mouse = input.mouse;
         let local = game.calendar.local as usize;
+        // (Nobody at all may be this player's.)
+        let own = self.own(self.place);
         self.passes = self.passes.wrapping_add(1);
         pen.page.restore();
         pen.accept();
@@ -369,7 +365,9 @@ impl Team {
             if input.right {
                 input.right = false;
                 let carried = id.wrapping_sub(CARRIED) as usize;
-                if id == LIST && self.item != 0 && inside(input.at, MIDDLE) {
+                if !own && id >= 4 {
+                    id = NONE;
+                } else if id == LIST && self.item != 0 && inside(input.at, MIDDLE) {
                     game.reload_all(mine);
                     self.deals.push(Deal::ReloadAll(game.who(self.place)));
                     id = NONE;
@@ -392,24 +390,13 @@ impl Team {
                         },
                     ));
                     id = NONE;
-                } else if id < 4 && self.hands.is_some() {
-                    // Who comes along is whose campaign it is to say.
-                    id = NONE;
                 } else if id < 4 {
                     // A place's agent out of the team or into it.
-                    let agent = &mut game.rosters[local][game.slots[id as usize] as usize];
-                    if agent.health > -1 {
-                        if agent.place != 0 {
-                            game.team_count = game.team_count.wrapping_sub(1);
-                            if game.team_count == 0 {
-                                agent.place = id + 1;
-                                game.team_count = 1;
-                            } else {
-                                agent.place = 0;
-                            }
-                        } else {
-                            agent.place = id + 1;
-                            game.team_count = game.team_count.wrapping_add(1);
+                    if self.own(id) {
+                        let who = game.who(id);
+                        let comes = game.rosters[local][who.row as usize].place == 0;
+                        if game.along(id, comes) {
+                            self.deals.push(Deal::Along(who, comes));
                         }
                     }
                     id = NONE;
@@ -435,14 +422,8 @@ impl Team {
                     self.slot = free(&game.rosters[local][mine]);
                 }
             }
-            ACCEPT if game.team_count > 0 => {
-                // The day gone on is noted, and the day's count made a
-                // mission's, whose day is a third as long.
-                let c = &mut game.calendar;
-                game.went = (c.year as u32).wrapping_mul(365).wrapping_add(c.day as u32);
-                c.count /= 3;
-                to = Some(Screen::Mission);
-            }
+            // (What follows is `Campaign::set_out`.)
+            ACCEPT if game.team_count > 0 => to = Some(Screen::Mission),
             MENU => to = Some(Screen::MainMenu),
             0xB..=0x12 => {
                 let k = (id - CARRIED) as usize;
@@ -454,7 +435,7 @@ impl Team {
                     self.tab = 2;
                 }
             }
-            LIST => self.list_clicked(game, input.at)?,
+            LIST if own => self.list_clicked(game, input.at)?,
             RESEARCH => to = Some(Screen::Research),
             FOR_ALL => self.for_all = !self.for_all,
             _ => {}

@@ -1,11 +1,12 @@
 //! A campaign played with others. It is the host's own, which goes on as ever:
 //! the map, the briefing, the team, with the connection kept in the background. ACCEPT
-//! on the team's screen leads to the lobby, and from there all go into the
-//! mission. Everybody comes out of it to the same debriefing; the host's campaign goes
+//! on the team's screen chooses the mission and leads to the lobby, and from there all go into
+//! it. Everybody comes out of it to the same debriefing; the host's campaign goes
 //! on from there, and the others are back in the lobby.
 //!
-//! Between two missions the others can do something with their own agents, with the campaign's
-//! money and research, on its team's screen and the one of research. The campaign is with
+//! Between two missions all of them can choose the next one — the last ACCEPT counts —, on the
+//! same map with the same briefings, and do something with their own agents, the host's as well
+//! as the others'; with one lot of money and research for all. The campaign is with
 //! everybody as its owner has it at every moment (`syn_net`); what is done to it elsewhere is
 //! done here again by its owner's machine, in the order it comes, and so is as it would be had
 //! it been done here (`syn_menu::deal`). Nothing begins until all are back in the lobby.
@@ -16,8 +17,17 @@ use super::network::Way;
 use super::*;
 use syn_engine::together::{Together, PLAYERS};
 use syn_menu::deal::Deal;
-use syn_menu::parcel;
+use syn_menu::{parcel, Seat};
 use syn_shell::lobby::Act;
+
+/// What the screens have been gone to for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hand {
+    /// One's own agents, and research.
+    Agents,
+    /// The next mission: the map, the briefing, and the agents too.
+    Mission,
+}
 
 /// Of a campaign with others: what is kept beside it here.
 pub struct Shared {
@@ -25,15 +35,15 @@ pub struct Shared {
     pub(super) hosted: bool,
     /// Another's campaign is on the screens here: its mission has been played along.
     along: bool,
-    /// It is on them for something to be done with this player's agents.
-    hand: bool,
-    /// How often that campaign had been new when it was last looked at, and whose its agents
-    /// were then.
-    seen: (u32, [bool; 4]),
+    /// What one has gone to the screens for, if it is not the host's to go on with the campaign.
+    hand: Option<Hand>,
+    /// How often another's campaign had been new when it was last looked at, and who this player
+    /// was of how many.
+    seen: (u32, Seat),
+    /// The mission chosen, as the hub was last told by its owner's machine; 0: none.
+    next: u16,
     /// Begin has been pressed with somebody not back in the lobby, and it says so there.
     waits: bool,
-    /// The host has gone into the lobby by ACCEPT: the screens are left.
-    pub(super) chosen: bool,
     /// How the agents were dealt out at the last look.
     dealt: Option<Together>,
 }
@@ -43,10 +53,10 @@ impl Shared {
         Shared {
             hosted,
             along: false,
-            hand: false,
-            seen: (0, [false; 4]),
+            hand: None,
+            seen: (0, (0, 0)),
+            next: 0,
             waits: false,
-            chosen: false,
             dealt: None,
         }
     }
@@ -81,7 +91,7 @@ impl Game {
             None => Round::Alone,
             Some(Way::Match(_)) => Round::Match,
             Some(Way::Together(s)) if s.along => Round::Guest,
-            Some(Way::Together(s)) if s.hand => Round::Hand,
+            Some(Way::Together(s)) if s.hand.is_some() => Round::Hand,
             Some(Way::Together(s)) if s.hosted => Round::Host,
             Some(Way::Together(_)) => Round::Alone,
         }
@@ -116,54 +126,53 @@ impl Game {
     /// Another's campaign taken off a guest's screens.
     fn along_no_more(&mut self) {
         if let Some(s) = self.shared_mut() {
-            (s.along, s.hand) = (false, false);
+            (s.along, s.hand) = (false, None);
         }
         self.come_in(Entry::Back, Campaign::start_of(self.files.edition));
     }
 
-    /// The team's screen as it was before ACCEPT.
-    pub(super) fn at_team_again(&mut self) {
-        let mut game = self.menu.game.clone();
-        // (ACCEPT has made the day's count a mission's: 0x1FF6A.)
-        game.calendar.count *= 3;
-        self.come_in(Entry::Team, game);
+    /// Of how many who play this campaign this player is, and which.
+    pub(super) fn seat(&self) -> Seat {
+        let party = self.network.as_ref().and_then(|n| n.party.as_ref());
+        let party = party.filter(|_| self.shared().is_some());
+        let seat = party.and_then(|p| p.seat_of(&p.client.me()?.name));
+        seat.unwrap_or((1, 0))
     }
 
-    /// The host is back from the lobby at the team's screen, with nothing chosen.
-    fn choose_again(&mut self) {
+    /// The next mission, for all to know.
+    fn next(&mut self, mission: u16) {
         let Some(s) = self.shared_mut() else { return };
-        if !std::mem::take(&mut s.chosen) {
-            return;
+        if s.next != mission {
+            s.next = mission;
+            if let Some(p) = self.network.as_mut().and_then(|n| n.party.as_mut()) {
+                p.client.mission(mission);
+            }
         }
-        if let Some(p) = self.network.as_mut().and_then(|n| n.party.as_mut()) {
-            p.client.mission(0);
-        }
-        self.at_team_again();
     }
 
-    /// The screens lead to the lobby: the host's from ACCEPT, a guest's from the
-    /// debriefing.
-    pub(super) fn back_together(&mut self) {
-        // (Screens that are left say so at every step.)
-        if self.shared().is_some_and(|s| s.chosen) {
-            return;
-        }
-        match self.round() {
-            Round::Guest => self.along_no_more(),
-            Round::Hand => {
-                self.hand_in();
-                self.along_no_more();
+    /// The screens lead to the lobby: by ACCEPT with a mission `chosen`, from the debriefing of
+    /// another's campaign, or because one has done there what one wanted to.
+    pub(super) fn back_together(&mut self, chosen: bool) {
+        let Some(s) = self.shared() else { return };
+        let (hosted, hand, mission) = (s.hosted, s.hand, self.menu.game.mission);
+        // (With one's own agents alone nothing is chosen.)
+        let chosen = chosen && hand != Some(Hand::Agents);
+        if hosted {
+            if let Some(s) = self.shared_mut() {
+                s.hand = None;
             }
-            _ => {
-                let mission = self.menu.game.mission;
-                if let Some(s) = self.shared_mut() {
-                    s.chosen = true;
-                }
-                self.share();
-                if let Some(p) = self.network.as_mut().and_then(|n| n.party.as_mut()) {
-                    p.client.mission(mission);
+            if chosen {
+                self.next(mission);
+            }
+            self.back();
+        } else {
+            self.hand_in();
+            if let Some(p) = self.network.as_mut().and_then(|n| n.party.as_mut()) {
+                if chosen {
+                    p.client.deal(Deal::pack(&[Deal::Mission(mission)]));
                 }
             }
+            self.along_no_more();
         }
         if let Some(n) = &mut self.network {
             // (What was said of a connection gone meanwhile stays to be read.)
@@ -194,16 +203,23 @@ impl Game {
             };
             // (In a mission the campaign stands still: it comes to nothing.)
             let mut all = p.client.campaign.clone();
-            if !on {
-                let hands = p.hands_of(&d.name, self.menu.game.placed());
-                let deals = Deal::unpack(&d.deals).unwrap_or_default();
-                if !self.menu.deal(&deals, hands) {
+            let deals = Deal::unpack(&d.deals).unwrap_or_default();
+            let deals = if on { Vec::new() } else { deals };
+            if let Some(seat) = p.seat_of(&d.name).filter(|_| !on) {
+                if !self.menu.deal(&deals, seat) {
                     return;
                 }
                 all = parcel::pack(&self.menu.game);
             }
             p.client.deals.pop_front();
             p.client.share(all, Some(&d));
+            let last = deals.iter().rev().find_map(|d| match d {
+                Deal::Mission(n) if self.menu.game.can_choose(*n) => Some(*n),
+                _ => None,
+            });
+            if let Some(n) = last {
+                self.next(n);
+            }
         }
     }
 
@@ -216,42 +232,39 @@ impl Game {
         }
     }
 
-    /// Another's campaign as it is by now, what this player has done just now with it; and the
-    /// places whose agents are this player's.
-    fn anew(&self) -> Option<(Campaign, [bool; 4])> {
+    /// Another's campaign as it is by now, with what this player has done just now to it.
+    fn anew(&self) -> Option<Campaign> {
         let p = self.network.as_ref()?.party.as_ref()?;
         let mut game = parcel::unpack(self.files.edition, &p.client.campaign).ok()?;
-        if p.client.lobby.mission != 0 {
-            // (Its owner has been to ACCEPT: see `at_team_again`.)
-            game.calendar.count *= 3;
-        }
-        let hands = p.hands_of(&p.client.me()?.name, game.placed());
         for deals in p.client.pending() {
             for d in Deal::unpack(deals).unwrap_or_default() {
-                game.deal(d, hands);
+                game.deal(d, self.seat());
             }
         }
         game.switches = self.menu.game.switches;
-        Some((game, hands))
+        Some(game)
     }
 
-    /// To the team's screen of another's campaign, with this player's agents.
-    fn take_in_hand(&mut self) {
-        let Some((game, hands)) = self.anew() else {
+    /// To the campaign's screens, whoever's it is, for one of the two.
+    fn take_in_hand(&mut self, hand: Hand) {
+        let hosted = self.shared().is_some_and(|s| s.hosted);
+        let game = match hosted {
+            true => Some(self.menu.game.clone()),
+            false => self.anew(),
+        };
+        let (Some(game), Some(n)) = (game, &mut self.network) else {
             return;
         };
-        let Some(n) = &mut self.network else { return };
-        if hands == [false; 4] {
-            n.panel.said = "There is no agent for you in the team yet.".into();
-            return;
-        }
         n.panel.open = false;
         if let Some(s) = self.shared_mut() {
-            s.hand = true;
+            s.hand = Some(hand);
         }
         self.start = None;
-        self.come_in(Entry::Team, game.clone());
-        self.menu.hand(game, hands);
+        let entry = match hand {
+            Hand::Agents => Entry::Team,
+            Hand::Mission => Entry::Map,
+        };
+        self.come_in(entry, game);
     }
 
     /// Who was waited for is back: that is no longer said.
@@ -266,61 +279,59 @@ impl Game {
         }
     }
 
-    /// This player's agents in words, on another's campaign's screens.
+    /// This player's agents in words, on the team's screen.
     pub(super) fn own_agents(&self) -> Option<String> {
-        let hands = self.shared()?.seen.1;
-        let own: Vec<usize> = (0..4).filter(|&k| hands[k]).map(|k| k + 1).collect();
+        self.shared()?;
+        let p = self.network.as_ref()?.party.as_ref()?;
+        // (Alone one has them all, and knows it.)
+        let own = p.agents_of(&p.client.me()?.name, self.menu.game.placed());
+        let own = own.filter(|_| p.here() > 1)?;
         let is = if own.len() == 1 { "is" } else { "are" };
-        (!own.is_empty()).then(|| format!("{} {is} yours.  ACCEPT: the lobby", list(&own)))
+        Some(match own[..] {
+            [] => "ACCEPT: the lobby".to_string(),
+            _ => format!("{} {is} yours.  ACCEPT: the lobby", list(&own)),
+        })
     }
 
     /// The campaign that all have kept the same everywhere, whatever is on the screen.
     pub(super) fn keep_together(&mut self) {
         let Some(s) = self.shared() else { return };
-        if s.hosted {
+        let (hosted, hand, (seen, was), next) = (s.hosted, s.hand, s.seen, s.next);
+        let (seat, playing) = (self.seat(), self.mission.is_some());
+        let Some(n) = &mut self.network else { return };
+        let Some(p) = &mut n.party else { return };
+        p.client.busy(!n.panel.open && !playing);
+        if hosted {
             self.take_in();
             self.wait_no_more();
+            // (Another campaign may have been loaded, in which it cannot be gone to.)
+            if next != 0 && !playing && !self.menu.game.can_choose(next) {
+                self.next(0);
+            }
             return self.share();
         }
-        let ((seen, was), hand, away) = (s.seen, s.hand, s.along || s.hand);
-        let away = away && self.mission.is_none();
-        if hand {
+        if hand.is_some() {
             self.hand_in();
         }
         let Some(p) = self.network.as_mut().and_then(|n| n.party.as_mut()) else {
             return;
         };
-        p.client.busy(away);
         let news = p.client.news;
-        if p.client.campaign.is_empty() {
+        // (Who comes or goes changes whose the agents are, too.)
+        if p.client.campaign.is_empty() || (news, seat) == (seen, was) {
             return;
         }
-        let me = p.client.me().map(|m| m.name.clone()).unwrap_or_default();
-        // (Who comes or goes changes whose they are, too.)
-        let now = p.placed.map(|placed| p.hands_of(&me, placed));
-        if news == seen && now == Some(was) {
-            return;
-        }
-        let Some((game, hands)) = self.anew() else {
-            return;
-        };
+        let Some(game) = self.anew() else { return };
         let placed = game.placed();
-        let none = hand && hands == [false; 4];
-        if hand && !none && !self.menu.hand(game, hands) {
+        self.menu.seat = seat;
+        if hand.is_some() && !self.menu.renew(game) {
             return;
         }
         if let Some(s) = self.shared_mut() {
-            s.seen = (news, hands);
+            s.seen = (news, seat);
         }
         if let Some(p) = self.network.as_mut().and_then(|n| n.party.as_mut()) {
             p.placed = Some(placed);
-        }
-        if none {
-            self.along_no_more();
-            if let Some(n) = &mut self.network {
-                n.panel.show();
-                n.panel.said = "There is no agent for you in the team any more.".into();
-            }
         }
     }
 
@@ -345,14 +356,14 @@ impl Game {
                     p.client.begin();
                 }
             }
-            _ if !hosted => self.take_in_hand(),
-            // To the campaign's screens: its main menu, if they have not been up yet.
+            Act::Team => self.take_in_hand(Hand::Agents),
+            _ if !hosted => self.take_in_hand(Hand::Mission),
+            // To the campaign: its main menu, where one can be loaded or begun.
             _ => {
                 n.panel.open = false;
                 if self.start.take().is_some() {
                     self.back();
                 }
-                self.choose_again();
             }
         }
     }
@@ -366,9 +377,10 @@ impl Game {
         };
         let (files, you) = (self.files.clone(), b.you as usize);
         let all = parcel::unpack(files.edition, &b.campaign);
-        let all = all.and_then(|game| match game.mission {
-            0 => Err("none has been chosen"),
-            _ => Ok(game),
+        // (It is the owner's as it stood, and all set out from there in the same way.)
+        let all = all.and_then(|mut game| match game.set_out_to(b.mission) {
+            true => Ok(game),
+            false => Err("there is no such mission"),
         });
         let begun = all.and_then(|game| {
             let (start, calendar, colours) = game.into_mission();
@@ -399,15 +411,10 @@ impl Game {
         if let Some(c) = palette {
             self.colours = c;
         }
-        // The host's is on already.
-        if you != 0 {
-            self.menu.game = game;
-            if let Some(s) = self.shared_mut() {
-                (s.along, s.hand) = (true, false);
-            }
-        }
+        self.menu.game.renew(game);
         if let Some(s) = self.shared_mut() {
-            (s.chosen, s.dealt) = (false, None);
+            (s.along, s.hand) = (!s.hosted, None);
+            (s.next, s.dealt) = (0, None);
         }
         self.put_on(m, b.game);
     }
