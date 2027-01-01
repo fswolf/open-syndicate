@@ -42,7 +42,8 @@
 //! the game around it.
 //!
 //! For several players: `network` has the rules of the original's matches, `together` those of
-//! a campaign's mission played with one team, which is the port's own.
+//! a campaign's mission played with one team, which is the port's own. With either, `ahead` shows
+//! the hand its orders as carried out while they are on their way to all.
 //!
 //! `report` has counts, the state's digest and the trace.
 //!
@@ -51,6 +52,7 @@
 //! without an end) the thing stops with a `Status` that says why
 //! (`thing::Why`); docs/FORMATS.md lists what is left out.
 
+pub mod ahead;
 mod airraid;
 #[cfg(test)]
 mod airraid_tests;

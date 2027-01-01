@@ -1042,6 +1042,9 @@ fn shaken(wild: bool) -> Option<(usize, usize, u64)> {
         let mut w = load_world(&dir, g, &anims).unwrap();
         w.begin_mission(0, &syn_engine::start::Start::new_game());
         let (mut ui, _) = Ui::begin(&w);
+        // (The hand to the letter: what is put right in it has its own tests, and this stays
+        // the number it was.)
+        ui.exact = true;
         for _ in 0..500 {
             // Something to be over. Wild: a thing of the world, whatever it
             // is, in each of the places — or a pointer made up. Otherwise a

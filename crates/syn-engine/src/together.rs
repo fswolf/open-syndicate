@@ -135,13 +135,13 @@ impl World {
     /// The local player's record as its hand and the screen go by it.
     pub(crate) fn mine(&self) -> Player {
         let p = self.players[self.ending.local];
-        match &self.together {
-            Some(t) => Player {
-                selected: t.selected[t.you],
-                ..p
-            },
-            None => p,
-        }
+        let selected = match (self.ahead.selected(), &self.together) {
+            // (Asked for by the hand here, and on its way to all: `ahead`.)
+            (Some(wanted), _) => wanted,
+            (None, Some(t)) => t.selected[t.you],
+            (None, None) => p.selected,
+        };
+        Player { selected, ..p }
     }
 
     /// `team`, but that a place whose agent is in another's hand is as one that

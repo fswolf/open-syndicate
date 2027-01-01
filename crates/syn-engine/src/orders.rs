@@ -130,6 +130,23 @@ impl World {
         }
     }
 
+    /// May an order for this person name this weapon, to be taken in hand or put down?
+    ///
+    /// The original takes whatever pointer the order has (0x25A10), and its hand names only
+    /// what the agent carries as the order is carried out, which is in the pass it is made
+    /// in. **Not the original's:** with others an order is carried out a turn or more after
+    /// it was made, and by then the weapon may have been put down or handed on; it is then
+    /// not an order (else it was "in the hand" of one who did not have it, and a weapon put
+    /// down was whoever's it had become). Alone, the original's to the letter.
+    fn may_name(&self, i: usize, weapon: u16) -> bool {
+        if self.network.is_none() && self.together.is_none() {
+            return true;
+        }
+        // (Nor of one who is putting a weapon down: `World::decide`.)
+        let carried = self.carried(i).unwrap_or_default();
+        self.things[i].state != 0x0A && carried.iter().any(|&j| self.things[j].ptr == weapon)
+    }
+
     /// The weapons a person carries (+0x3A, then +0x1C of each), as indices.
     /// The original follows the pointers without a check or an end.
     pub(crate) fn carried(&self, i: usize) -> Result<Vec<usize>, Why> {
@@ -514,7 +531,7 @@ impl World {
                 (_, None) => self.players[n].selected = low(o.a) as i8,
             },
             0x07 | 0x27 => {
-                if let Some(i) = one {
+                if let Some(i) = one.filter(|&i| o.a == 0 || self.may_name(i, o.a)) {
                     let q = self.ped_mut(i);
                     (q.firing, q.in_hand) = (0, o.a);
                 }
@@ -610,7 +627,8 @@ impl World {
                 }
             }
             0x0A | 0x2A => {
-                if let Some(i) = one.filter(|&i| self.takes_orders(i, ax)) {
+                let mine = |w: &World, i: usize| w.takes_orders(i, ax) && w.may_name(i, o.a);
+                if let Some(i) = one.filter(|&i| mine(self, i)) {
                     self.things[i].state = 0x0A;
                     let q = self.ped_mut(i);
                     (q.after, q.in_hand, q.firing, q.object) = (0x0A, o.a, 0, o.a);

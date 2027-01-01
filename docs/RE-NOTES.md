@@ -2376,7 +2376,8 @@ game's missions there is nothing to compare with.
 a turn every 7 counts of the timer, whoever has been heard from (the original waits for all, and has no other
 pace: 0x187A5 skips the limiter); a player's orders are carried out when the hub's turn has come, so some tenths of a second
 after the hand made them on a slow line; a digest of the mission after every turn, and whoever's differs plays the turns again
-from the first; a minute to come back; the cheats' orders refused.
+from the first; a minute to come back; the cheats' orders refused. (What the hand makes of its orders being late: "The hand, with the others far
+away", below.)
 
 ## The campaign played together (pass 73)
 
@@ -2574,3 +2575,104 @@ is in one module now, `syn_menu::deal`, with a word for each (`Deal`); the scree
 
 Who walks out of a match that is not decided still has COMPLETED in the debriefing, and the pictures of a mission won: that is the original's
 (AR 0x25010).
+
+## The hand, with the others far away (0.9.0)
+
+Reported from a game of two: the agent chosen shows the other one's weapons, and a weapon clicked is not the one taken.
+
+The original carries a hand's order out in the pass it is made in (0x2C880 gives it to 0x25A10 at once; in its network game every machine
+waits for every other's, AR 0x26150), and the hand is written for that: the pass after an agent is chosen (order 6, the weapon boxes emptied,
+0x2ED20) the boxes are filled from the selected agent's weapons (0x2F7E0), who by then is the new one. Here an order is carried out when its turn
+comes back from the hub, a pass later at the best. So the boxes were filled from the *old* agent, and stayed so: a box that is up is not
+given another picture. The panel was one agent behind for good; a box shown chosen was one the new agent had nothing in, so the first click on it put
+away (0x0B) what was to be taken (7); a weapon clicked before the turn was back was the old agent's, ordered into the new one's hand. The same
+with one's own four in a match, and the longer the line the more of it (a level's bar followed the mouse late, too). With one player alone none of
+it: there the order is carried out at once, as ever.
+
+* **The hand sees its orders done** (`syn_engine::ahead`). What it has given and has not seen come back is kept, in order. While there is any, the
+  hand's pass is run on a copy of the mission in which those orders are carried out (`World::foreseen`; some 65 µs), and the panel is drawn from
+  one. Of the copy nothing is kept but what a pass of the hand leaves besides its order: the count of passes, the purse, the words.
+* **The mission itself** is what the turns make of it, on every machine the same: the digest knows nothing of any of this. Only who is selected,
+  as the screen asks it (`World::mine`: the scanner's middle, the mark, the pointer), is the agent of the last order for it on its way.
+* **An order is back** when a turn has one of this player's that is like it; those given before it that have not come are lost (a line broke),
+  and so is one that is 64 passes old. The hand has gone by a lost one, so it chooses its agent again (`World::lost_orders`, `Ui::chosen`),
+  which makes the panel anew from what there is.
+* **A weapon put down** (order 0x0A) leaves who carried it in the rest of the pass the order is carried out in, not in the order itself. So
+  when one is on its way the copy is played that rest too (`World::tick`): else the weapon's box stayed to be clicked for as long as the turn
+  took, and the weapon was ordered into the hand (7 takes any pointer) of one who no longer had it.
+* **What no hub passes on is not sent** (`ahead::fair`, the hub's own list, now the engine's): else a cheat's order would be foreseen that never
+  comes.
+* `syn-mission/tests/far.rs` plays the hand by the mouse with the hub 1 to 9 turns away, in a match and in the campaign together: the panel, what is
+  in whose hand, a level's bar, and that nothing is ordered but what was clicked. Before, it failed with the hub next door.
+* In two windows (before and after): agent 1 with a Persuadertron, agent 2 with a shotgun; the boxes are the chosen agent's each time, and the one
+  clicked is the one in hand.
+* The controller's buttons (`syn-mission::Buttons`) go by the same view (`Mission::arms`).
+
+### Slips of the original's hand, put right
+
+Found by clicking at random (`far.rs`, `whatever_is_clicked…`: agents, weapons, keys, the group's bar, the map, with both buttons, a pass apart
+or less; then the panel is held against the mission). With the orders carried out at once, as the original does, the same clicks left the
+panel wrong too, so these are the original's. Both were then made in the original (DOSBox, `re/doshand.py rec`, the clicks and keys written in
+the pass wanted) and are there:
+
+* **An agent picked, and not selected** (recording `qa`). A key (0x2D65F writes 0x5E124) picks an agent two passes before its box reports it;
+  0x2C8D6 then lets a left click that is waiting in that pass undo the choice ("the agent already picked"). In the original after key 2 and a
+  click: 0x5E124 = 2, the second box lit (state 3), 0x5E552 = 0, and so it stays until an agent is chosen anew: the first agent goes on
+  taking the orders. A click on the agent itself on the map picks the same way; and a key while all go together picks one whose box, lit
+  already, never reports. **Here** a box that is the chosen one and has no more to report, of an agent who is not the selected one, is
+  chosen again (in `World::hand`, after the group's bar): order 6 follows a pass or two late instead of never.
+* **A click taken for another box's** (recording `qd`). A weapon's box that comes up lit, the weapon being in the hand of the agent just
+  selected, is marked for two drawings and reports itself in both passes like one that was clicked (0x2F7E0; seen: state 3, mark 2, then 1,
+  0x5E11C set). 0x2D610 then goes by whatever panel button was pressed last (0x5E114, 0x5E116). In the original: agent 2 with its pistol in
+  hand selected by its key, the right button on its own box as the pistol's box comes up — the pistol is put down (order 0x0A; its box state
+  0 from then on). With the left button on another weapon's box in those passes the weapon in hand is put away (0x0B) and the box clicked
+  is left lit with nothing taken. **Here** the weapon box that took a click is kept (`Ui::clicked`) until it reports: among several its
+  report is the one that counts, and only its report is a click's.
+* `Ui::exact` leaves all of these as the original has them, and `syndump resume` (the replay of a recording) sets it: `doshand.py cmp qa` and `qd`
+  then go with the original pass for pass, hand and orders (the 0x0A in the same pass), 166 of 174 and 81 of 85 passes the same in every
+  record; the others are single passes with records caught half-way by the copy, as in the older recordings, and one with a click a pass
+  older. `far.rs` has both slips with `exact` and without.
+
+| recording | what | passes the same |
+|---|---|---|
+| qa | key 1, key 2 and a left click on an empty weapon box 2 to 8 samples later, seven times | 166 of 174 |
+| qd | agent 2 with its pistol in hand: key 1, key 2, the right button on agent 2's box 7 to 9 samples later | 81 of 85 |
+
+* **A key selects two passes late, and eats a click** (recording `qa` again). 0x2D65F only writes 0x5E124; the box lights in the next pass
+  and reports in the one after, and order 6 is made then. Until then a click is for the agent before; and the box, lighting, takes
+  whatever click is waiting, wherever it was made (0x2E891: in `qa` the click written a pass after key 2 is gone in the pass the box
+  lights). A click on one's own agent on the map picks the same way (0x2D791). And the key of an agent who is dead picks it: its box cannot
+  light, so none is lit. **Here** (`World::decide`) the key, or the click on the agent, selects in its pass (order 6 at once); a box that
+  lights without a click takes none and reports nothing (`Ui::by_click`); the key of one who is dead or not in the team does nothing.
+* **A weapon taken while another is put down, and both gone** (recording `qe`: the four agents bought a shotgun each; the right button on
+  the first weapon's box, the left on it again 2, 4, 7 and 11 samples later, where the other weapon has moved to). Order 0x0A takes the
+  weapon in hand and sets state 0x0A; when the agent has done, what is in its hand goes. Order 7 in between puts the other weapon there. In
+  the original the first three agents end with no weapon at all (both boxes state 0 when they are selected again); the fourth, clicked
+  after it had done, with the shotgun in hand. The engine does the same (`doshand.py cmp qe`: 146 of 149 passes the same in every record
+  and in the hand, orders 0x0A and 7 in the same passes). **Here** the hand orders nothing about weapons while the selected agent is in
+  state 0x0A: the click is lost, and made again when the weapon is down. With others `World::may_name` refuses such an order too, whoever's
+  hand let it through.
+
+| recording | what | passes the same |
+|---|---|---|
+| qe | each agent in turn: its pistol put down, and the box clicked again 2 to 11 samples later | 146 of 149 |
+
+**Left as the original's,** and what a player can still meet:
+
+* Two clicks on one weapon's box a pass or two apart take it and put it away again.
+* A click made while an agent is being selected by its box (the pass of order 6) is lost.
+
+### What an order may name, with others (protocol 7)
+
+The copy the hand sees is the mission now with the orders on their way carried out in it; when they are carried out for all, a turn or nine
+later, the mission is another: an agent who was busy and would not have put its weapon down no longer is, and does. An order made after it
+for that weapon (7, into the hand) then named one lying on the ground: the original's 0x25A10 takes whatever pointer there is, and the agent
+"held" what it did not carry. Found by the random clicks with the hub nine turns away.
+
+* With others, orders 7 and 0x0A (and 0x27, 0x2A) are for a weapon the agent carries when the order is carried out, or are no order
+  (`World::may_name`, in `orders.rs`). Alone nothing changes: there the hand and the order are of one pass, as in the original.
+* This is the engine's, so `syn_net::PROTOCOL` is 7: two builds that differ in it do not play together.
+* The other way round, an order foreseen as carried out is not (the agent was free and is busy): the boxes, made from the copy, are then not
+  the mission's, and a box that is up gets no new picture. With nothing on its way, a panel whose weapon boxes are not what the selected
+  agent carries, or whose lit box is not the weapon in hand (`World::panel_is_stale`), for four passes running, has its agent chosen again
+  (`Mission`'s `STALE`): the boxes are made anew.

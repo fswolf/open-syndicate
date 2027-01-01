@@ -10,7 +10,8 @@
 //!   been heard from: what orders have come go into it, with their players,
 //!   and it is sent to all. Nobody waits for anybody but the hub;
 //! * a turn is played when it has come. A machine that is behind plays faster
-//!   until it is not;
+//!   until it is not. Its own orders a hand sees as done meanwhile
+//!   (`syn_engine::ahead`);
 //! * with every turn played a machine tells the hub a number made of all its
 //!   mission is made of. Whoever's differs from the others' is told to play the
 //!   mission again from its start, which takes seconds: the turns are kept;
@@ -47,7 +48,7 @@ mod wire;
 
 /// Goes up with anything that makes two builds not play together: what is
 /// sent, or what the engine makes of an order.
-pub const PROTOCOL: u16 = 6;
+pub const PROTOCOL: u16 = 7;
 
 /// The port when none is named.
 pub const PORT: u16 = 19930;

@@ -3,10 +3,11 @@
 use std::rc::Rc;
 
 use syn_engine::{
+    ahead::fair,
     between::{Places, WHOLE},
     blocks::Blocks,
     calendar::Calendar,
-    command::{weapon_box, Button, Input, Ui, AGENT_BOX, GROUP_BAR},
+    command::{weapon_box, Arm, Button, Input, Ui, AGENT_BOX, GROUP_BAR},
     cutaway::Cutaway,
     ending::{bit, PACE},
     glow::{Glow, Lamp, Light},
@@ -107,6 +108,10 @@ pub enum Out {
     Dropped,
 }
 
+/// So many passes of a panel that is not the mission's, with nothing on its way, and it is made
+/// anew. (One or two there are whenever an agent is chosen.)
+const STALE: u8 = 4;
+
 /// What a step did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Step {
@@ -197,6 +202,8 @@ pub struct Mission {
     network: Option<Pace>,
     /// Of several with one team: the player here is on the way out, alone.
     gone: bool,
+    /// With others: for how many passes running the panel has not been what the mission is.
+    stale: u8,
     /// Escape was down at the last look, and Space.
     were: (bool, bool),
 }
@@ -374,6 +381,7 @@ impl Mission {
             hints: None,
             network: None,
             gone: false,
+            stale: 0,
             were: (false, false),
         };
         mission.draw_page(false);
@@ -706,11 +714,33 @@ impl Mission {
                 mouse: self.mouse,
                 ..self.seen
             };
-            let (order, asked) = w.command(&mut self.ui, &inp);
+            // (With others the hand sees its orders on their way as carried out: `ahead`.)
+            // What the hand foresaw is not always what came: an order is lost, or is carried out
+            // in a mission that is no longer the one it was made in. The hand then chooses its
+            // agent again, which makes the panel anew from what there is.
+            let seen = w.foreseen();
+            let stale = others.is_some() && seen.is_none() && w.panel_is_stale(&self.ui);
+            self.stale = if stale { self.stale + 1 } else { 0 };
+            if w.lost_orders() || self.stale >= STALE {
+                (self.ui.chosen, self.stale) = (true, 0);
+            }
+            let (order, asked) = match seen {
+                Some(mut seen) => {
+                    let out = seen.command(&mut self.ui, &inp);
+                    w.hand_of(&seen);
+                    out
+                }
+                None => w.command(&mut self.ui, &inp),
+            };
             if order.code != 0 {
                 step.order = Some(order);
                 if let Some(others) = &mut others {
-                    others.give(w.sent(order));
+                    let sent = w.sent(order);
+                    // (What no one would be told is not said.)
+                    if fair(&sent, w.together.is_some()) {
+                        others.give(sent);
+                        w.given(sent);
+                    }
                 } else if w.obey(&mut self.ui, order) {
                     let first = Ui::first_draws();
                     let art = self.files.art(self.clear_font);
@@ -788,7 +818,11 @@ impl Mission {
         // The panel: the pieces that have changed, onto the picture kept.
         // (A sprite the data does not have is the only way the painting
         // fails, here and below; the piece is then left undrawn.)
-        let drawn = ui.draw(w);
+        // (Of the hand's own, as the hand sees it.)
+        let drawn = match w.foreseen() {
+            Some(seen) => ui.draw(&seen),
+            None => ui.draw(w),
+        };
         w.hear(&drawn, &files.anims);
         let (figures, kept): (Vec<_>, Vec<_>) = drawn.into_iter().partition(Draw::passing);
         self.figures = figures;
@@ -912,6 +946,15 @@ impl Mission {
             at: on.at,
             ..Input::default()
         };
+    }
+
+    /// What the selected agent carries, as the hand sees it: with its orders on their way to all
+    /// carried out.
+    pub fn arms(&mut self) -> Vec<Arm> {
+        match self.world.foreseen() {
+            Some(seen) => seen.arms_of_selected(),
+            None => self.world.arms_of_selected(),
+        }
     }
 
     /// All there is on the screen for the mouse to be on, as the last pass left it.

@@ -157,6 +157,7 @@ impl World {
     /// AR 0x26150, the orders of a pass: everybody's.
     pub fn take_turn(&mut self, turn: &[Event]) {
         for e in turn {
+            self.come_back(e);
             if self.together.is_some() {
                 self.event_together(*e);
                 continue;

@@ -30,6 +30,7 @@ pub trait Vehicles {
     fn parked_on(&self, cell: usize) -> bool;
 }
 
+#[derive(Clone)]
 pub struct Surface {
     map: Map,
     kinds: [u8; 256],

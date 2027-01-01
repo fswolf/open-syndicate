@@ -103,6 +103,16 @@ pub struct Ui {
     /// the right mouse button.
     pub panel_left: bool,
     pub panel_right: bool,
+    /// **Not the original's:** the weapon box (from 1) that took a click and has yet to report
+    /// itself. See `World::hand`.
+    pub clicked: u16,
+    /// **Not the original's:** the agent boxes that a click lit. One that is lit for the agent
+    /// picked by a key, or by a click on the agent itself, has nothing to report: that agent is
+    /// selected in the pass it is picked in (`World::decide`).
+    pub by_click: [bool; 4],
+    /// The hand to the letter, with what `World::hand` and `World::decide` put right in the
+    /// original's left as it is: for comparing with the original.
+    pub exact: bool,
     /// 0x60B3F, 0x60B3E: 1 for a fresh click, 2 for one a pass old.
     pub left_click: u8,
     pub right_click: u8,
@@ -209,6 +219,9 @@ impl Ui {
             slot: 0,
             panel_left: false,
             panel_right: false,
+            clicked: 0,
+            by_click: [false; 4],
+            exact: false,
             left_click: 0,
             right_click: 0,
             click_at: (0, 0),
@@ -247,6 +260,7 @@ impl Ui {
         (self.agent_boxes, self.group_bar) = ([up; 4], up);
         self.weapon_boxes = [EMPTY_BOX; 8];
         self.weapon_pictures = [crate::panel::EMPTY_WEAPON; 8];
+        (self.clicked, self.by_click) = (0, [false; 4]);
         (self.fallen, self.shown) = ([0; 4], [[0; 10]; 4]);
         // 0x2C81D.
         self.ammo_shown = [1; 8];
@@ -616,6 +630,41 @@ impl World {
         carried.into_iter().map(arm).collect()
     }
 
+    /// **Not the original's.** Are the weapon boxes other than what the selected agent carries,
+    /// or the lit one not the weapon in hand? Alone that does not last: the hand's order is
+    /// carried out in its pass, and the boxes are kept up from there. With others the hand goes
+    /// by what it foresees (`ahead`), which is not always what comes.
+    pub fn panel_is_stale(&self, ui: &Ui) -> bool {
+        let Some(s) = self.index_of(self.selected_ptr()) else {
+            return false;
+        };
+        let Some(agent) = self.things[s].ped() else {
+            return false;
+        };
+        // (Fallen, or putting a weapon down: the boxes are on their way.)
+        if self.is_down(s) || matches!(self.things[s].state, 0x0A | 0x18 | 0x19) {
+            return false;
+        }
+        let carried = self.carried(s).unwrap_or_default();
+        let there = carried.iter().take(8);
+        let there: Vec<(u16, bool)> = there
+            .map(|&j| {
+                let t = &self.things[j];
+                (
+                    crate::panel::weapon_picture(t.state),
+                    t.ptr == agent.in_hand,
+                )
+            })
+            .collect();
+        let boxes = ui.weapon_boxes.iter().zip(ui.weapon_pictures);
+        let shown: Vec<(u16, bool)> = boxes
+            .take_while(|(b, _)| b.state != 0)
+            .map(|(b, picture)| (picture, b.state == 3))
+            .collect();
+        let more = ui.weapon_boxes.iter().filter(|b| b.state != 0).count();
+        there != shown || more != shown.len()
+    }
+
     /// The selected agent (player record +0xB5 and +0xB6) as a pointer.
     fn selected_ptr(&self) -> u16 {
         let p = self.mine();
@@ -686,6 +735,9 @@ impl World {
                 ui.weapon_boxes[k] = EMPTY_BOX;
                 ui.weapon_pictures[k] = crate::panel::EMPTY_WEAPON;
                 ui.ammo_shown[k] = 0;
+                if ui.clicked as usize == k + 1 {
+                    ui.clicked = 0;
+                }
             }
         }
         ui.slot = 0;
@@ -788,16 +840,22 @@ impl World {
             if ui.agent_boxes[n].state == 1 && !filled {
                 continue;
             }
+            let clicked = waiting && inside(ui.click_at, *place);
             let (reports, took) = Ui::button(
                 &mut ui.agent_boxes[n],
-                waiting && inside(ui.click_at, *place),
+                clicked,
                 ui.pick as usize == n + 1,
                 ui.mode == Mode::Group,
             );
-            if took {
+            // (The original takes a click that is waiting, wherever it was made, for a box
+            // that lights for the agent picked: 0x2E891. Here it stays the click it was.)
+            if took && (ui.exact || clicked) {
                 ui.take(clicks);
             }
-            if reports {
+            if took {
+                ui.by_click[n] = clicked;
+            }
+            if reports && (ui.exact || ui.by_click[n]) {
                 reported = n as u16 + 1;
             }
         }
@@ -835,26 +893,49 @@ impl World {
                 }
             };
         }
+        // **Not the original's:** a box that is the chosen one and has no more to report, of an
+        // agent who is not the selected one, is chosen again. The original can be left so, with
+        // one agent's box lit and another taking the orders, until an agent is chosen anew: a
+        // key (0x2D65F), or a click on the agent itself, picks one two passes before its box
+        // reports it, and a left click in that pass undoes the choice (0x2C8D6); and a key while
+        // all go together picks one whose box, lit already, never reports.
+        let lit = (ui.pick as usize).checked_sub(1);
+        let lit = lit.and_then(|n| ui.agent_boxes.get(n));
+        let settled = lit.is_some_and(|b| (b.state, b.redraw) == (3, 0));
+        if !ui.exact && reported == 0 && ui.mode == Mode::One && settled {
+            ui.chosen |= (self.mine().selected as u16).wrapping_add(1) != ui.pick;
+        }
         // The weapon boxes: the first that reports itself is the box chosen.
         self.weapon_boxes(ui);
         let clicks = (ui.left_click != 0, ui.right_click != 0);
+        //
+        // **Not the original's:** a click is for the box it was made on. A box that comes up
+        // chosen, its weapon being in the hand of an agent just selected, reports itself in two
+        // passes like one that was clicked (0x2F7E0 marks it for two drawings), and the original
+        // takes whatever button of the panel was clicked last for a click on it: with a click on
+        // another weapon's box in those passes the weapon in hand is put away and the box
+        // clicked left lit with nothing done; with the right button on the agent's own box it
+        // is dropped. Here the box that took a click is kept until it reports: among several
+        // its report is the one that counts, and only its report is a click's.
         let (mut reported, slot_before) = (0, ui.slot);
         for n in 0..8 {
-            let (reports, took) = Ui::button(
-                &mut ui.weapon_boxes[n],
-                (clicks.0 || clicks.1) && inside(ui.click_at, weapon_box(n)),
-                slot_before as usize == n + 1,
-                false,
-            );
+            let clicked = (clicks.0 || clicks.1) && inside(ui.click_at, weapon_box(n));
+            let current = slot_before as usize == n + 1;
+            let (reports, took) = Ui::button(&mut ui.weapon_boxes[n], clicked, current, false);
             if took {
                 ui.take(clicks);
+                ui.clicked = if clicked { n as u16 + 1 } else { 0 };
             }
-            if reports && reported == 0 {
+            if reports && (reported == 0 || (!ui.exact && ui.clicked as usize == n + 1)) {
                 reported = n as u16 + 1;
             }
         }
         if reported != 0 {
             ui.slot = reported;
+        }
+        let of_the_click = reported != 0 && (ui.exact || ui.clicked == reported);
+        if of_the_click {
+            ui.clicked = 0;
         }
         let mut asked = Asked::default();
         // The right button on the box of an agent in another's hand: only a look.
@@ -867,7 +948,7 @@ impl World {
                 ui.right_click = 0;
             }
         }
-        let mut order = self.decide(ui, inp, reported != 0, slot_before, &mut asked);
+        let mut order = self.decide(ui, inp, of_the_click, slot_before, &mut asked);
         if ui.mode == Mode::Group {
             order.code = order.code.wrapping_add(0x20);
         }
@@ -902,8 +983,24 @@ impl World {
         // (An agent in another's hand is not to be picked.)
         let shared = self.together;
         let ours = |n: u16| shared.is_none_or(|t| t.owns(t.you, n as usize - 1));
+        // **Not the original's:** an agent picked by its key, or by a click on it, is selected
+        // in this pass. The original (0x2D65F, 0x2D791) only writes 0x5E124: the agent's box
+        // lights in the next pass and reports in the one after, and order 6 is made then, so
+        // what is clicked until then is still for the agent before; and it picks one who is
+        // dead, whose box cannot light, so that no box is lit.
+        let fit = |w: &World, n: u16| {
+            let agent = w.own().nth(n as usize - 1).filter(|&i| i != usize::MAX);
+            agent.is_some_and(|i| w.in_team(i) && !w.is_down(i))
+        };
+        let selected_now = (self.mine().selected as u16).wrapping_add(1);
+        let mut by_key = false;
         if let Some(n) = inp.pick_key.filter(|&n| ours(n)) {
-            ui.pick = n;
+            if ui.exact {
+                ui.pick = n;
+            } else if fit(self, n) {
+                by_key = !ui.chosen && n != selected_now;
+                (ui.pick, ui.chosen) = (n, ui.chosen || by_key);
+            }
         }
         if inp.reinforce {
             return to(0x17, 0);
@@ -920,8 +1017,14 @@ impl World {
             if let Some(k) = place_of(inp.person) {
                 match ui.mode {
                     Mode::One if inp.person != self.selected_ptr() => {
-                        ui.pick = k as u16 + 1;
-                        return none;
+                        if ui.exact {
+                            ui.pick = k as u16 + 1;
+                            return none;
+                        }
+                        if !fit(self, k as u16 + 1) {
+                            return none;
+                        }
+                        (ui.pick, ui.chosen, by_key) = (k as u16 + 1, true, false);
                     }
                     Mode::One => {}
                     Mode::Group => return at(0x1A, inp.at),
@@ -958,7 +1061,10 @@ impl World {
                 let t = &self.things[i];
                 asked.look_at = Some((t.x, t.y, t.z));
             }
-            (ui.left_click, ui.right_click) = (0, 0);
+            // (A click made in the pass of the agent's key waits a pass, for that agent.)
+            if !by_key {
+                (ui.left_click, ui.right_click) = (0, 0);
+            }
             (ui.panel_left, ui.panel_right) = (false, false);
             return to(6, ui.pick - 1);
         }
@@ -1098,7 +1204,15 @@ impl World {
         // A weapon box: with the right button the weapon is put down; with
         // the left it is taken in hand — or, if its box was the one already
         // chosen, put away.
-        if weapon_box {
+        //
+        // **Not the original's:** not while the agent is putting a weapon down (state 0x0A).
+        // The original orders it all the same; the weapon then taken in hand is the one the
+        // agent lets go of when it has done, after the one it was putting down, and both are
+        // gone (seen in the original: RE-NOTES). The click is lost instead.
+        if weapon_box && !ui.exact && me.state == 0x0A {
+            (ui.panel_left, ui.panel_right) = (false, false);
+            (ui.left_click, ui.right_click) = (0, 0);
+        } else if weapon_box {
             if ui.panel_right {
                 (ui.panel_right, ui.right_click) = (false, 0);
                 return to(0x0A, self.nth_weapon(s, ui.slot));

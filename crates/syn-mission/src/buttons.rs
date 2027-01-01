@@ -2,8 +2,9 @@
 //! original's**): the weapon after the one in hand, one put away or taken out, orders to all or to
 //! one, a look at the agent. Each is the click on the panel that does it, made when the panel can
 //! take one, and the original's orders come of it. In a game with others an order takes its time
-//! to come back; what is wanted next goes by what was wanted before it, and nothing is clicked
-//! twice for having to be waited for.
+//! to come back: it all goes by the mission as the hand sees it meanwhile (`syn_engine::ahead`),
+//! what is wanted next goes by what was wanted before it, and nothing is clicked twice for having
+//! to be waited for.
 
 use crate::{Mission, On};
 use std::collections::VecDeque;
@@ -88,12 +89,12 @@ impl Buttons {
 
     /// The one in hand as it will be, and those that can be taken; `None` while an order is on
     /// its way: for that one, or for another agent to be the selected one.
-    fn arms(&self, m: &Mission) -> Option<(Option<usize>, Vec<usize>)> {
+    fn arms(&self, m: &mut Mission) -> Option<(Option<usize>, Vec<usize>)> {
         let on_its_way = self.arming.is_some_and(|a| a.sent);
         if on_its_way || m.ui.pick != m.world.selected() + 1 {
             return None;
         }
-        let arms = m.world.arms_of_selected();
+        let arms = m.arms();
         let good = (0..arms.len().min(BOXES)).filter(|&n| !arms[n].spent);
         let now = match self.arming {
             Some(a) => (!a.out).then_some(a.n),
@@ -102,7 +103,7 @@ impl Buttons {
         Some((now, good.collect()))
     }
 
-    fn next(&mut self, by: isize, m: &Mission) -> bool {
+    fn next(&mut self, by: isize, m: &mut Mission) -> bool {
         let Some((now, good)) = self.arms(m) else {
             return false;
         };
@@ -118,7 +119,7 @@ impl Buttons {
         true
     }
 
-    fn holster(&mut self, m: &Mission) -> bool {
+    fn holster(&mut self, m: &mut Mission) -> bool {
         let Some((now, good)) = self.arms(m) else {
             return false;
         };
@@ -149,7 +150,7 @@ impl Buttons {
     /// another.
     fn arm(&mut self, m: &mut Mission) {
         let Some(a) = &mut self.arming else { return };
-        let arms = m.world.arms_of_selected();
+        let arms = m.arms();
         let in_hand = arms.get(a.n).is_some_and(|w| w.in_hand);
         let there = in_hand != a.out;
         let chosen = m.ui.slot as usize == a.n + 1;

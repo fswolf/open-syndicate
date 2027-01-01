@@ -86,6 +86,8 @@ impl Hand {
                         group_bar: b(21),
                         weapon_boxes: std::array::from_fn(|k| b(23 + 2 * k)),
                         fallen: std::array::from_fn(|k| v[39 + k] as u8),
+                        // (The original's slips and all: it is what this is compared with.)
+                        exact: true,
                         ..ui
                     };
                     let local = w.ending.local;

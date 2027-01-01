@@ -1,6 +1,8 @@
 //! Unit tests of the player's hand; expectations worked out by hand from
 //! 0x2C880, 0x2D610 and the panel's button routines (0x2E7A0, 0x2E560,
 //! 0x2EAD0, 0x2F7E0).
+//! It is the original's hand that is tested: `Ui::exact`. What the game puts right in it
+//! (`World::hand`, `World::decide`) is tested where it is played, in `syn-mission`'s `far.rs`.
 
 use crate::{
     command::{weapon_box, Box, Button, Input, Mode, Ui, AGENT_BOX, GROUP_BAR},
@@ -11,6 +13,12 @@ use crate::{
     thing::{flag, Body, Level, Thing},
     World,
 };
+
+fn to_the_letter(w: &World) -> Ui {
+    let (mut ui, _) = Ui::begin(w);
+    ui.exact = true;
+    ui
+}
 
 const TEAM: u16 = 0x0402;
 /// A place on the map part of the screen.
@@ -63,7 +71,7 @@ fn code_a(o: Order) -> (u8, u16) {
 /// box chosen and drawn, nothing waiting.
 fn settled(others: Vec<Thing>) -> (World, Ui) {
     let mut w = world(others);
-    let (mut ui, _) = Ui::begin(&w);
+    let mut ui = to_the_letter(&w);
     for _ in 0..3 {
         pass(&mut w, &mut ui, &on_map());
     }
@@ -99,7 +107,7 @@ fn the_screen_is_set_up_on_the_first_of_the_team() {
 #[test]
 fn an_agent_is_selected_through_its_box() {
     let mut w = world(vec![]);
-    let (mut ui, _) = Ui::begin(&w);
+    let mut ui = to_the_letter(&w);
     let quiet = on_map();
     // Pass 1: the agent chosen at set-up is selected (order 6) and its box
     // becomes the chosen one. Pass 2: the box, still to be redrawn, reports
@@ -158,7 +166,7 @@ fn an_agent_is_selected_through_its_box() {
 #[test]
 fn a_click_lasts_two_passes() {
     let w = world(vec![]);
-    let (mut ui, _) = Ui::begin(&w);
+    let mut ui = to_the_letter(&w);
     ui.press(Button::Left, MAP);
     assert_eq!((ui.left_click, ui.left_held, ui.click_at), (1, true, MAP));
     // Held down, a second press is not a new click.
@@ -260,7 +268,7 @@ fn armed(kinds: [(u8, i16); 2], in_hand: bool) -> (World, Ui) {
     if in_hand {
         w.ped_mut(0).in_hand = gun_at(0);
     }
-    let (mut ui, _) = Ui::begin(&w);
+    let mut ui = to_the_letter(&w);
     for _ in 0..4 {
         pass(&mut w, &mut ui, &on_map());
     }
@@ -523,7 +531,7 @@ fn rect(x: i32, y: i32, w: i32, h: i32, colour: u8) -> Draw {
 fn bar_of(l: Level, g: usize) -> Vec<Draw> {
     let mut w = world(vec![]);
     w.ped_mut(0).levels[g] = l;
-    let (mut ui, _) = Ui::begin(&w);
+    let mut ui = to_the_letter(&w);
     let dy = [0x30, 0x4C, 0x3E][g];
     ui.draw(&w)
         .into_iter()
@@ -538,7 +546,7 @@ fn bar_of(l: Level, g: usize) -> Vec<Draw> {
 fn the_panel_at_the_start() {
     let mut w = world(vec![]);
     (0..4).for_each(|i| w.ped_mut(i).health = 16);
-    let (mut ui, _) = Ui::begin(&w);
+    let mut ui = to_the_letter(&w);
     let first = ui.draw(&w);
     // Thirteen buttons, all marked: the four agent boxes (pictures 0xD4, +4,
     // +8, +12; state 1 adds nothing), eight empty weapon boxes (0xD4 +
@@ -669,7 +677,7 @@ fn the_level_bars() {
 fn health_and_the_fallen() {
     let mut w = world(vec![]);
     (0..4).for_each(|i| w.ped_mut(i).health = 16);
-    let (mut ui, _) = Ui::begin(&w);
+    let mut ui = to_the_letter(&w);
     ui.draw(&w);
     ui.draw(&w);
     // Health 8 of 16: what stood (36 high) blacked out, 18 drawn.

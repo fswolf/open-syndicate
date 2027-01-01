@@ -99,6 +99,7 @@ pub(crate) struct FrameLink {
     pub last: bool,
 }
 
+#[derive(Clone)]
 pub struct World {
     /// Which game's program this is run by.
     pub(crate) edition: Edition,
@@ -189,6 +190,9 @@ pub struct World {
     pub network: Option<crate::network::Network>,
     /// The campaign's mission played by several with one team (`together`).
     pub together: Option<crate::together::Together>,
+    /// The orders of the hand here that all have yet to carry out (`ahead`). Each machine's own:
+    /// nothing in the mission goes by it.
+    pub(crate) ahead: crate::ahead::Ahead,
 }
 
 /// The pointers of the first people record and the first weapon record.
@@ -318,6 +322,7 @@ impl World {
             surface,
             network: None,
             together: None,
+            ahead: Default::default(),
             scenarios: mission.scenarios.clone(),
             anim_first: anims.anims.clone(),
             frames: anims
@@ -598,6 +603,7 @@ impl World {
             surface: Surface::new(Edition::Syndicate, map, &col).unwrap(),
             network: None,
             together: None,
+            ahead: Default::default(),
             scenarios: Vec::new(),
             anim_first: Vec::new(),
             // One frame that follows itself, flagged as an animation's last.

@@ -6,6 +6,7 @@ use crate::patch::mend;
 use crate::TURN;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
+use syn_engine::ahead::fair;
 use syn_engine::network::{Company, Event, Sent, Turn, PLAYERS};
 use syn_engine::together;
 
@@ -92,21 +93,6 @@ pub struct Hub {
     out: Vec<(Peer, Down)>,
     /// Connections to be closed once what is for them is sent.
     closing: Vec<Peer>,
-}
-
-/// Is this an order that a player's hand makes in a network game, about the
-/// player's own? (The cheats, and leaving, are not sent as orders.)
-fn fair(s: &Sent, together: bool) -> bool {
-    let o = s.order;
-    match o.code {
-        // (Of a campaign: that one has seen enough.)
-        2 => together,
-        3..=5 | 7..=0x0B | 0x0F..=0x14 | 0x16 | 0x18 | 0x19 => true,
-        0x23..=0x25 | 0x27..=0x2B | 0x2F..=0x34 | 0x36 | 0x38..=0x3A => true,
-        6 | 0x26 => o.a < 4,
-        0x0C..=0x0E | 0x2C..=0x2E => o.a < 4 && o.b <= 0xFF,
-        _ => false,
-    }
 }
 
 impl Hub {
