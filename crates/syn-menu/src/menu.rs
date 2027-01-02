@@ -491,6 +491,14 @@ impl Menu {
         Ok(read(self.setup.language).or_else(|_| read(Language::English))?)
     }
 
+    /// What is known of a mission, with so many parts of it bought: for who is not at its
+    /// briefing. By paragraphs, in the language that is on.
+    pub fn told(&self, mission: u16, info: u8) -> Option<Vec<String>> {
+        let read = |l| syn_formats::load(&self.setup.dir, &brief::words_file(l, mission));
+        let words = read(self.setup.language).or_else(|_| read(Language::English));
+        brief::paragraphs(words.ok()?, info)
+    }
+
     /// Another language, on the screen that is on as well: what it has
     /// written once is written anew. (The original is told French and Italian as it
     /// is started, `/c1` or `/c2`: 0x276E6; German and Spanish are other
@@ -676,19 +684,26 @@ impl Menu {
 
     /// What another player has done done to this campaign. False: later.
     pub fn deal(&mut self, deals: &[Deal], seat: Seat) -> bool {
-        // (What is bought at a briefing costs what the mission's words say.)
-        let costs = |t: u8, info: u8, enhance: u8| {
-            let mission = PLACES.get(t as usize)?.mission as u16;
-            let file = brief::words_file(Language::English, mission);
-            brief::costs(
-                &syn_formats::load(&self.setup.dir, &file).ok()?,
-                info,
-                enhance,
-            )
+        // (What is bought at a briefing costs what the mission's words say, in the language of who
+        // buys it: a few have other prices in one than in another. The English is the first.)
+        let costs = |t: u8, info: u8, enhance: u8| -> Vec<(u32, u32)> {
+            let mission = PLACES.get(t as usize).map_or(0, |p| p.mission as u16);
+            let read = |&l| syn_formats::load(&self.setup.dir, &brief::words_file(l, mission));
+            let texts = Language::ALL.iter().filter_map(|l| read(l).ok());
+            texts
+                .filter_map(|text| brief::costs(&text, info, enhance))
+                .collect()
+        };
+        // (Nothing at all is a price only where the English has it for one.)
+        let fair = |cost: u32, mut all: Vec<u32>| {
+            all.truncate(if cost == 0 { 1 } else { all.len() });
+            all.contains(&cost)
         };
         let honest = |d: &&Deal| match **d {
-            Deal::Info(t, had, cost) => costs(t, had, 0).is_some_and(|c| c.0 == cost),
-            Deal::Enhance(t, had, cost) => costs(t, 0, had).is_some_and(|c| c.1 == cost),
+            Deal::Info(t, had, cost) => fair(cost, costs(t, had, 0).iter().map(|c| c.0).collect()),
+            Deal::Enhance(t, had, cost) => {
+                fair(cost, costs(t, 0, had).iter().map(|c| c.1).collect())
+            }
             _ => true,
         };
         let deals: Vec<Deal> = deals.iter().filter(honest).copied().collect();

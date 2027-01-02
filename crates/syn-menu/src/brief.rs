@@ -291,17 +291,44 @@ pub(crate) fn costs(text: &[u8], info: u8, enhance: u8) -> Option<(u32, u32)> {
 }
 
 /// The "|" before so many parts of the words made blanks.
-fn disclose(text: &mut [u8], start: usize, mut parts: u8) -> Result<(), Error> {
-    let mut p = start;
-    while parts != 0 {
-        let c = text.get_mut(p).ok_or(RAILS)?;
-        if *c == b'|' {
-            *c = b' ';
-            parts -= 1;
-        }
-        p += 1;
+///
+/// **Not the original's:** no more of them than there are. Some files have fewer parts than the
+/// same mission's in another language (missions 23, 25 and 26 in French, for one), and as many
+/// as were bought in that one can be asked for here: after a change of language, or by another
+/// player. The original, which knows one language, would go on past the words' end.
+fn disclose(text: &mut [u8], start: usize, parts: u8) {
+    let words = text.iter_mut().skip(start).take_while(|c| **c != 0);
+    words
+        .filter(|c| **c == b'|')
+        .take(parts as usize)
+        .for_each(|c| *c = b' ');
+}
+
+/// A mission's words outside the briefing (not the original's): what its file says with so many
+/// parts bought, each paragraph by itself. `None` if it is not laid out as such a file is.
+pub(crate) fn paragraphs(mut text: Vec<u8>, info: u8) -> Option<Vec<String>> {
+    let start = layout(&text).ok()?.start;
+    disclose(&mut text, start, info);
+    let shown = text.get(start..)?;
+    let shown = shown.split(|c| matches!(c, 0 | b'|')).next()?;
+    // (The game's letters are all capitals, whichever the file has.)
+    let words: String = shown
+        .iter()
+        .flat_map(|&c| character(c).to_uppercase())
+        .collect();
+    let all = words.split("\n\n");
+    let all = all.map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "));
+    Some(all.filter(|p| !p.is_empty()).collect())
+}
+
+/// A character of code page 437, as far as the game's words need it.
+fn character(c: u8) -> char {
+    const HIGH: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»";
+    match c {
+        0xE1 => 'ß',
+        0x80.. => HIGH.chars().nth(c as usize - 0x80).unwrap_or(' '),
+        _ => c as char,
     }
-    Ok(())
 }
 
 impl Brief {
@@ -310,7 +337,7 @@ impl Brief {
     pub(crate) fn told_anew(&mut self, mut text: Vec<u8>) -> Result<(), Error> {
         let l = layout(&text)?;
         self.words.clone_from(&text);
-        disclose(&mut text, l.start, self.info)?;
+        disclose(&mut text, l.start, self.info);
         (self.text, self.start, self.others_after) = (text, l.start, l.others_after);
         (self.info_costs, self.enhance_costs) = (l.info_costs, l.enhance_costs);
         (self.pages, self.page) = ([None; 10], 0);
@@ -361,7 +388,7 @@ impl Brief {
         let here = game.calendar.here as usize;
         let (info, enhance) = (game.info[here], game.enhance[here]);
         let words = text.clone();
-        disclose(&mut text, start, info)?;
+        disclose(&mut text, start, info);
         // The first of the mission's people is where the little map looks.
         let tile = |raw: &[u8], o: usize| i16::from_le_bytes([raw[o], raw[o + 1]]) as i32 / 256;
         let people: Vec<(bool, i32, i32)> = parsed

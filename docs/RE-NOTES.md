@@ -2577,6 +2577,13 @@ is in one module now, `syn_menu::deal`, with a word for each (`Deal`); the scree
   research gone to from the team changes nothing), the hub keeps it with `busy` (`Someone::looks`), and the lobby has "looking at
   <place>" in that player's row and, with no mission chosen, "<place> (not accepted yet)" for the mission, if all who look are at the same
   one. Who is out of the lobby too is told in the line over the screens. ACCEPT is what chooses, as before.
+* **Its briefing is in the lobby too** (`Game::read_brief`, `lobby::Told`): the mission chosen, or else the one looked at, from this machine's
+  own MISSnn.DAT in its own language (`Menu::told`), with the parts INFO has bought in the campaign all have. Nothing more is sent for it.
+* **The languages' MISSnn.DAT are not all alike** (0.9.2). Of missions 23, 25 and 26 the French has one part fewer than the others, and the
+  prices of the later ones; in *American Revolt* so has the French of 25, the Italian of 13 has no prices at all, and the Italian of 9 a price
+  for a part it has not. So with more parts bought than a file has (by a player with another language, or before the language was changed)
+  all it has are shown (`brief::disclose`; before, the briefing stopped with an error), and what a player pays for INFO or ENHANCE is right if
+  it is the price in any of the languages (`Menu::deal`; before, in the English).
 
 Who walks out of a match that is not decided still has COMPLETED in the debriefing, and the pictures of a mission won: that is the original's
 (AR 0x25010).

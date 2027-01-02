@@ -500,6 +500,21 @@ fn notes(g: &Game) -> Vec<String> {
     }
 }
 
+/// The briefing as the lobby has it: what it is made of.
+fn told(g: &Game) -> Option<(u16, u8, syn_menu::Language)> {
+    let n = g.network.as_ref().unwrap();
+    let View::Lobby { brief, .. } = view(g) else {
+        return None;
+    };
+    let (mission, info, _) = n.told_for?;
+    let words = match mission {
+        0 => Vec::new(),
+        _ => g.menu.told(mission, info).unwrap(),
+    };
+    assert_eq!(*brief.unwrap(), Told::new(mission, &words, &Font::new()));
+    n.told_for
+}
+
 /// The agent of a place.
 fn agent(g: &Game, place: usize) -> syn_engine::newgame::Recruit {
     let c = &g.menu.game;
@@ -845,12 +860,27 @@ fn a_mission_gone_to_is_seen_in_the_lobby_before_it_is_accepted() {
     until(all, "the team", |g| shown(g[0], Screen::Team));
     until(all, "him told", |g| mission(g[1]) == looks);
     assert!(notes(all[1])[0].ends_with(&format!("looking at {there}")));
+    let of = all[0].menu.game.mission;
+    until(all, "him to read", |g| {
+        told(g[1]).is_some_and(|t| t.0 == of)
+    });
+    assert!(all[1].menu.told(of, 0).is_some());
+    // What she has bought of it, too.
+    let t = parcel::territory(of).unwrap();
+    all[0].menu.game.info[t] = 2;
+    until(all, "him to read on", |g| {
+        told(g[1]).is_some_and(|t| (t.0, t.1) == (of, 2))
+    });
+    all[0].menu.game.info[t] = 0;
     // At the main menu again she has none before her.
     let campaign = all[0].menu.game.clone();
     all[0].come_in(Entry::Menu, campaign);
     until(all, "the main menu", |g| shown(g[0], Screen::MainMenu));
     until(all, "him told", |g| mission(g[1]) == "Not chosen yet");
     assert!(notes(all[1])[0].ends_with("getting ready"));
+    until(all, "nothing to read", |g| {
+        told(g[1]).is_some_and(|t| t.0 == 0)
+    });
     // Bob at the map: nothing yet. At the briefing: Ann, at her menu, is told, and her lobby
     // has it.
     all[1].act(Act::Choose);
@@ -867,6 +897,14 @@ fn a_mission_gone_to_is_seen_in_the_lobby_before_it_is_accepted() {
     assert!(open(all[0]));
     until(all, "her lobby", |g| mission(g[0]) == looks);
     assert!(notes(all[0])[1].ends_with(&format!("looking at {there}")));
+    // She reads along; and what he buys of it is there for her as well.
+    until(all, "her to read", |g| {
+        told(g[0]).is_some_and(|t| (t.0, t.1) == (of, 0))
+    });
+    press(all, 1, INFO);
+    until(all, "more of it", |g| {
+        told(g[0]).is_some_and(|t| (t.0, t.1) == (of, 1))
+    });
     // On to the team it stays; accepted, it is the one chosen and no more than that.
     tap(all[1], ENTER);
     until(all, "the team", |g| shown(g[1], Screen::Team));
@@ -874,6 +912,10 @@ fn a_mission_gone_to_is_seen_in_the_lobby_before_it_is_accepted() {
     assert_eq!(mission(all[0]), looks);
     tap(all[1], ENTER);
     until(all, "it chosen", |g| g.iter().all(|g| mission(g) == there));
+    until(all, "both to read", |g| {
+        g.iter()
+            .all(|g| told(g).is_some_and(|t| (t.0, t.1) == (of, 1)))
+    });
     assert!(notes(all[0])[1].ends_with("not ready"));
 }
 
@@ -889,6 +931,12 @@ fn after_a_mission_of_the_data_disk_too() {
     }
     meet(&mut a, &mut b, Edition::Revolt, true);
     choose(&mut a, &mut [&mut b]);
+    // (Its own briefing, in both lobbies: the files of the one game are not the other's.)
+    let revolt = |g: &Game| g.menu.setup.dir == *g.files_of(Edition::Revolt).unwrap().dir;
+    until(&mut [&mut a, &mut b], "it to read", |g| {
+        g.iter()
+            .all(|g| told(g).is_some_and(|t| t.0 != 0) && revolt(g))
+    });
     begin(&mut a, &mut b);
     same_turn(&mut a, &mut b);
     for g in [&mut a, &mut b] {

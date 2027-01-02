@@ -14,10 +14,10 @@ use super::party::{End, Party, FIRST, MISSIONS};
 use super::together::Shared;
 use super::*;
 use syn_engine::scanner::SIDES;
-use syn_menu::Network;
+use syn_menu::{Language, Network};
 use syn_net::client::Status;
 use syn_net::message::{Copies, Played};
-use syn_shell::lobby::{Act, Page, Panel, View};
+use syn_shell::lobby::{Act, Page, Panel, Told, View};
 use syn_shell::settings::Typed;
 
 /// What is played with the others.
@@ -53,6 +53,10 @@ pub struct Net {
     colours: [u32; 8],
     /// What the lobby showed last.
     shown: Option<View>,
+    /// The briefing there, and for what it was written: the mission, the parts of it bought, the
+    /// language.
+    pub(super) told: Option<Rc<Told>>,
+    pub(super) told_for: Option<(u16, u8, Language)>,
     /// The hub is for this machine alone, and its router let be (tests).
     pub(super) closed: bool,
 }
@@ -104,7 +108,10 @@ impl Game {
     fn view(&self, n: &Net) -> View {
         // (From a campaign's own menu that campaign is what can be hosted.)
         let both = matches!(n.home, Home::Start) && self.revolt.is_some();
-        let lobby = n.party.as_ref().and_then(|p| p.view(n.colours));
+        let mut lobby = n.party.as_ref().and_then(|p| p.view(n.colours));
+        if let Some(View::Lobby { brief, .. }) = &mut lobby {
+            brief.clone_from(&n.told);
+        }
         lobby.unwrap_or(View::Find {
             busy: n.party.is_some(),
             both,
@@ -142,6 +149,8 @@ impl Game {
             line: None,
             colours: [0x808080; 8],
             shown: None,
+            told: None,
+            told_for: None,
             closed: false,
         }));
     }
@@ -443,6 +452,7 @@ impl Game {
             }
         }
         // (The lobby goes on by itself: pings, who comes and goes.)
+        self.read_brief();
         let view = self.lobby().map(|l| l.1);
         let Some(n) = &mut self.network else {
             return new;

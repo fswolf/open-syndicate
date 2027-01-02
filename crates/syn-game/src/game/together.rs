@@ -18,7 +18,8 @@ use super::*;
 use syn_engine::together::{Together, PLAYERS};
 use syn_menu::deal::Deal;
 use syn_menu::{parcel, Seat};
-use syn_shell::lobby::Act;
+use syn_shell::lobby::{Act, Told};
+use syn_shell::text::Font;
 
 /// What the screens have been gone to for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,6 +292,32 @@ impl Game {
             [] => "ACCEPT: the lobby".to_string(),
             _ => format!("{} {is} yours.  ACCEPT: the lobby", list(&own)),
         })
+    }
+
+    /// The briefing of the mission that is chosen, or looked at by another, for the lobby.
+    pub(super) fn read_brief(&mut self) {
+        let Some(n) = self.network.as_ref().filter(|n| n.panel.open) else {
+            return;
+        };
+        let mission = n.party.as_ref().and_then(|p| p.of_mission());
+        // (As much of it as has been bought in the campaign all have.)
+        let bought = |mission: u16| {
+            let t = parcel::territory(mission)?;
+            let all = &n.party.as_ref()?.client.campaign;
+            let game = parcel::unpack(self.files.edition, all).ok()?;
+            game.info.get(t).copied()
+        };
+        let what = mission.map(|m| (m, bought(m).unwrap_or(0), self.menu.setup.language));
+        if what == n.told_for && what.is_some() == n.told.is_some() {
+            return;
+        }
+        let told = what.map(|(mission, info, _)| {
+            let words = self.menu.told(mission, info).filter(|_| mission != 0);
+            Rc::new(Told::new(mission, &words.unwrap_or_default(), &Font::new()))
+        });
+        if let Some(n) = &mut self.network {
+            (n.told, n.told_for) = (told, what);
+        }
     }
 
     /// The campaign that all have kept the same everywhere, whatever is on the screen.

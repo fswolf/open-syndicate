@@ -244,6 +244,7 @@ impl Client {
             self.say(Up::Busy(busy));
         }
     }
+
     /// Out of the lobby: the mission this player has gone to on the map, for the others to see
     /// before it is accepted. 0: none.
     pub fn looks(&mut self, mission: u16) {

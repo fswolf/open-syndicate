@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use syn_engine::Edition;
+use syn_menu::deal::Deal;
 use syn_menu::{Campaign, Clock, Entry, Language, Menu, Screen, Setup};
 
 const ALL: [Language; 5] = Language::ALL;
@@ -199,6 +200,86 @@ fn every_briefing_of_every_language_can_be_read_to_its_end() {
             }
             missions.sort();
             assert!(missions.into_iter().eq(1..=50));
+        }
+    }
+}
+
+/// The words told outside the briefing, of every mission in every language: there, readable, and
+/// more of them with every part bought.
+#[test]
+fn every_mission_is_told_of_outside_its_briefing() {
+    for (dir, edition) in games() {
+        for language in ALL {
+            let p = Play::new(&dir, edition, language, Entry::Menu);
+            for mission in 1..=50 {
+                let tell = format!("{edition:?} {language:?} {mission}");
+                let told = |info: u8| p.menu.told(mission, info);
+                let first = told(0).unwrap_or_else(|| panic!("{tell}"));
+                assert!(
+                    !first.is_empty() && told(1) != Some(first.clone()),
+                    "{tell}"
+                );
+                let mut before = first.join(" ");
+                for info in 1..4 {
+                    let Some(now) = told(info) else { break };
+                    let now = now.join(" ");
+                    assert!(now.starts_with(&before), "{tell}");
+                    before = now;
+                }
+                let plain = |c: char| c.is_alphabetic() || c.is_ascii_graphic() || c == ' ';
+                let odd: String = before.chars().filter(|&c| !plain(c)).collect();
+                assert!(odd.chars().all(|c| "¿¡ºª«»".contains(c)), "{tell}: {odd:?}");
+                assert!(!before.contains(['|', '\\']), "{tell}");
+            }
+        }
+    }
+}
+
+/// Who buys INFO pays what it costs in their language, which for a few missions is not what it
+/// costs in the host's: it is to be had all the same, and for no other price.
+#[test]
+fn a_part_is_bought_at_the_price_of_the_buyers_language() {
+    let Some((dir, edition)) = games().into_iter().next() else {
+        return;
+    };
+    let t = syn_menu::parcel::territory(23).unwrap();
+    for (cost, had) in [(300, 1), (600, 1), (400, 0), (0, 0)] {
+        let mut p = Play::new(&dir, edition, Language::English, Entry::Back);
+        p.passes(3);
+        p.menu.game.all_open = true;
+        p.menu.game.calendar.money = 10_000;
+        assert!(p.menu.deal(&[Deal::Info(t as u8, 0, cost)], (2, 1)));
+        assert_eq!(p.menu.game.info[t], had, "{cost}");
+        assert_eq!(p.menu.game.calendar.money, 10_000 - had as u32 * cost);
+    }
+}
+
+/// As many parts as any language's file has can have been bought, by another player or before
+/// the language was changed: the briefing and what is told outside it are there all the same.
+#[test]
+fn what_another_language_has_more_of_is_no_trouble() {
+    for (dir, edition) in games() {
+        for language in ALL {
+            let mut p = Play::new(&dir, edition, language, Entry::Back);
+            p.passes(3);
+            p.menu.game.all_open = true;
+            p.key(0x3C);
+            for territory in 0..50 {
+                p.menu.game.picked = territory;
+                p.menu.game.info[territory as usize] = 9;
+                p.key(ENTER);
+                assert_eq!(p.menu.screen(), Screen::Brief);
+                let told = p.menu.told(p.menu.game.mission, 9).unwrap();
+                assert!(!told.is_empty());
+                // All five, on the spot.
+                for l in ALL {
+                    p.menu.speak(l).unwrap();
+                    p.pass();
+                }
+                p.menu.speak(language).unwrap();
+                p.click((190, 360));
+                assert_eq!(p.menu.screen(), Screen::Map);
+            }
         }
     }
 }

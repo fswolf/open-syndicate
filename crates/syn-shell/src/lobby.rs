@@ -10,6 +10,7 @@
 use crate::options::{backdrop, colour, round_box, unit, R};
 use crate::settings::{Campaign, Choice};
 use crate::text::Font;
+use std::rc::Rc;
 
 /// Somebody in the lobby.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +47,40 @@ pub enum View {
         /// Where others are to come, each with what it is good for, for the hub's
         /// player; or, with blanks in it, something to be said there.
         addresses: Vec<(String, String)>,
+        /// What is known of the mission, of a campaign's.
+        brief: Option<Rc<Told>>,
     },
+}
+
+/// A mission's briefing, for who is in the lobby.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Told {
+    /// Which; 0: none yet.
+    pub mission: u16,
+    /// As wide as the panel; an empty one between two paragraphs.
+    lines: Vec<String>,
+}
+
+impl Told {
+    pub fn new(mission: u16, paragraphs: &[String], font: &Font) -> Told {
+        let mut lines: Vec<String> = Vec::new();
+        for p in paragraphs {
+            if !lines.is_empty() {
+                lines.push(String::new());
+            }
+            lines.push(String::new());
+            for word in p.split(' ') {
+                let line = lines.last_mut().expect("just begun");
+                let longer = [line.as_str(), word].join(if line.is_empty() { "" } else { " " });
+                if line.is_empty() || font.width(&longer, TOLD) <= INNER {
+                    *line = longer;
+                } else {
+                    lines.push(word.to_string());
+                }
+            }
+        }
+        Told { mission, lines }
+    }
 }
 
 /// What the two ways of playing together are called.
@@ -106,6 +140,8 @@ enum Press {
     Page(Page),
     Revolt(bool),
     Together(bool),
+    /// The next lines of the briefing, or the first again.
+    More,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,8 +208,12 @@ pub struct Panel {
     /// The field or button the keys are at, by its place among them.
     at: usize,
     over: Option<Press>,
-    /// Which of its faces was up last.
+    /// Which of its faces was up last, and what the keys came to on it.
     face: Option<Face>,
+    stops: Vec<Option<Press>>,
+    /// How often one has gone on in the briefing, and of which mission it is.
+    leaf: usize,
+    told: u16,
 }
 
 /// Its faces, as far as what can be pressed on them goes.
@@ -250,6 +290,11 @@ impl Sheet {
 
 const CARD: f32 = 54.0;
 
+/// How wide what is in the panel is; and the briefing's letters, and how far its lines are apart.
+const INNER: f32 = 504.0;
+const TOLD: f32 = 12.5;
+const LINE: f32 = 16.0;
+
 impl Panel {
     pub fn with(name: String, address: String) -> Panel {
         Panel {
@@ -273,20 +318,38 @@ impl Panel {
     }
 
     /// To be told what there is to show, whenever that may have changed: on a face just
-    /// turned to, the keys are at what one wants there first. Whether it is one.
+    /// turned to, the keys are at what one wants there first. Whether it is one. On the one that
+    /// was up they stay at the button they are at, whatever comes and goes before it; and if that
+    /// one goes they are at the first again, not at whichever has its place now.
     pub fn turned(&mut self, view: &View) -> bool {
-        let face = self.face(view);
-        if self.face.replace(face) == Some(face) {
-            return false;
+        if let View::Lobby { brief: Some(b), .. } = view {
+            if self.told != b.mission {
+                (self.told, self.leaf) = (b.mission, 0);
+            }
         }
+        let face = self.face(view);
         let (_, all) = self.lay((1, 1), view);
+        let stops = Panel::stops(&all).iter().map(|w| w.press()).collect();
+        let before = std::mem::replace(&mut self.stops, stops);
+        if self.face.replace(face) != Some(face) {
+            self.at = match face {
+                // (Host's card; the address.)
+                Face::Page(Page::Door | Page::Join) => 0,
+                _ => Panel::first(&all),
+            };
+            return true;
+        }
+        if let Some(Some(press)) = before.get(self.at) {
+            let there = self.stops.iter().position(|s| s.as_ref() == Some(press));
+            self.at = there.unwrap_or_else(|| Panel::first(&all));
+        }
+        false
+    }
+
+    /// The button Enter would press, by its place among what the keys come to.
+    fn first(all: &[(What, R)]) -> usize {
         let first = |w: &&What| matches!(w, What::Button(_, _, true));
-        self.at = match face {
-            // (Host's card; the address.)
-            Face::Page(Page::Door | Page::Join) => 0,
-            _ => Panel::stops(&all).iter().position(first).unwrap_or(0),
-        };
-        true
+        Panel::stops(all).iter().position(first).unwrap_or(0)
     }
 
     fn door(&self, s: &mut Sheet) {
@@ -381,7 +444,7 @@ impl Panel {
     /// Everything and where it is, from the top down.
     fn lay(&self, win: (usize, usize), view: &View) -> (R, Vec<(What, R)>) {
         let u = unit(win);
-        let (width, pad) = (560.0 * u, 28.0 * u);
+        let (width, pad) = ((INNER + 56.0) * u, 28.0 * u);
         let x0 = ((win.0 as f32 - width) / 2.0).round();
         let s = &mut Sheet {
             u,
@@ -402,7 +465,7 @@ impl Panel {
             (View::Find { .. }, Page::Door) => self.door(s),
             (View::Find { both, .. }, Page::Host) => self.hosting(s, *both),
             (View::Find { busy, .. }, Page::Join) => self.joining(s, *busy),
-            (View::Lobby { .. }, _) => lay_lobby(s, view),
+            (View::Lobby { .. }, _) => lay_lobby(s, view, self.leaf, win.1 as f32 / u),
         }
         let lobby = matches!(view, View::Lobby { .. });
         let (said, c) = match self.said.is_empty() {
@@ -491,6 +554,7 @@ impl Panel {
             }
             Press::Revolt(revolt) => self.revolt = revolt,
             Press::Together(together) => self.together = together,
+            Press::More => self.leaf += 1,
         }
         None
     }
@@ -499,7 +563,9 @@ impl Panel {
         let (_, all) = self.lay((1, 1), view);
         let stops = Panel::stops(&all);
         let n = stops.len().max(1);
-        self.at = self.at.min(n - 1);
+        if self.at >= n {
+            self.at = Panel::first(&all);
+        }
         let turns = matches!(view, View::Lobby { turns: true, .. });
         match key {
             Key::Left if turns => return Some(Act::Turn(-1)),
@@ -683,7 +749,8 @@ const GOOD: u32 = 0x7BD88F;
 const WARN: u32 = 0xFFC46B;
 
 /// The lobby's own part, under its title.
-fn lay_lobby(s: &mut Sheet, view: &View) {
+/// (`high`: the window, in the panel's own measure.)
+fn lay_lobby(s: &mut Sheet, view: &View, leaf: usize, high: f32) {
     let View::Lobby {
         what,
         next,
@@ -693,6 +760,7 @@ fn lay_lobby(s: &mut Sheet, view: &View) {
         turns,
         buttons,
         addresses,
+        brief,
         ..
     } = view
     else {
@@ -734,9 +802,50 @@ fn lay_lobby(s: &mut Sheet, view: &View) {
         }
         s.down(30.0);
     }
+    let more = brief.as_ref().and_then(|b| {
+        // As much as there is room for, whatever there is to read: the buttons stay where they
+        // are when it comes. In a window smaller than the panel is made for it is the briefing
+        // that goes, not they.
+        let high = if high < 2.0 { 600.0 } else { high.min(600.0) };
+        let taken = 308.0 + 28.0 * rows.len() as f32 + 30.0 * addresses.len() as f32;
+        let most = (((high - taken) / LINE) as usize).min(12);
+        (most > 0).then(|| lay_brief(s, b, most, leaf))?
+    });
     s.down(8.0);
     let row: Vec<_> = buttons.iter().map(|&(a, t)| (Press::Act(a), t)).collect();
     s.buttons(&row);
+    // (The last that the keys come to: so they stay at the button they are at.)
+    s.all.extend(more);
+}
+
+/// The briefing, so many lines of it at a time; and the button for the others, if there are any.
+fn lay_brief(s: &mut Sheet, told: &Told, most: usize, leaf: usize) -> Option<(What, R)> {
+    s.words("Briefing", 14.0, colour::DIM, 24.0);
+    let leaves = told.lines.len().div_ceil(most).max(1);
+    let leaf = leaf % leaves;
+    let w = 96.0 * s.u;
+    let head = s.line(24.0);
+    let place = R {
+        x: head.x + head.w - w,
+        w,
+        ..head
+    };
+    let more = What::Button(Press::More, format!("More  {}/{leaves}", leaf + 1), false);
+    s.down(28.0);
+    let top = s.y;
+    if told.lines.is_empty() {
+        let none = match told.mission {
+            0 => "It is here to read as soon as somebody picks a mission.",
+            _ => "There is none for this mission.",
+        };
+        s.words(none, 13.0, colour::DIM, LINE);
+    }
+    for line in told.lines.iter().skip(leaf * most).take(most) {
+        s.words(line, TOLD, colour::TEXT, LINE);
+        s.down(LINE);
+    }
+    s.y = top + (most as f32 * LINE + 8.0) * s.u;
+    (leaves > 1).then_some((more, place))
 }
 
 /// Words cut to a width, with dots for the rest.

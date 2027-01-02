@@ -276,6 +276,7 @@ impl Party {
             host: me.host && !now.on,
             buttons: self.buttons(me),
             addresses: self.ways_in(),
+            brief: None,
         })
     }
 
@@ -321,7 +322,7 @@ impl Party {
             (false, _, n) => format!("Level {} of {MISSIONS}", n.wrapping_sub(FIRST - 1)),
             (true, true, _) => "Being played".to_string(),
             // (Somebody out of the lobby has one before them; whose row says who it is.)
-            (true, false, 0) => match self.looking() {
+            (true, false, 0) => match self.looking().and_then(parcel::place) {
                 Some(place) => format!("{place} (not accepted yet)"),
                 None => "Not chosen yet".to_string(),
             },
@@ -330,11 +331,22 @@ impl Party {
     }
 
     /// The mission that is before those out of the lobby, if it is one and the same.
-    fn looking(&self) -> Option<String> {
+    fn looking(&self) -> Option<u16> {
         let people = self.client.lobby.people.iter();
         let mut all = people.filter(|p| p.busy && p.here && p.looks != 0);
         let one = all.next()?.looks;
-        all.all(|p| p.looks == one).then(|| parcel::place(one))?
+        all.all(|p| p.looks == one).then_some(one)
+    }
+
+    /// The mission to be told of in the lobby: the one chosen, or the one looked at; 0: none.
+    /// `None`: there is nothing to tell.
+    pub(super) fn of_mission(&self) -> Option<u16> {
+        let lobby = &self.client.lobby;
+        let of = match lobby.mission {
+            0 => self.looking().unwrap_or(0),
+            n => n,
+        };
+        (self.together() && !lobby.on).then_some(of)
     }
 
     fn buttons(&self, me: &Someone) -> Vec<(Act, &'static str)> {

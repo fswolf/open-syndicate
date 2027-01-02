@@ -63,6 +63,11 @@ pub fn unpack(edition: Edition, bytes: &[u8]) -> Result<Campaign, &'static str> 
     }
 }
 
+/// The territory a mission is in, as the campaign counts them.
+pub fn territory(mission: u16) -> Option<usize> {
+    PLACES.iter().position(|p| p.mission as u16 == mission)
+}
+
 /// Where a mission is, as today's letters have it: "Western Europe".
 pub fn place(mission: u16) -> Option<String> {
     let p = PLACES.iter().find(|p| p.mission as u16 == mission)?;

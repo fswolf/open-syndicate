@@ -39,6 +39,7 @@ fn lobby(host: bool) -> View {
             true => vec![("192.168.1.2".into(), "On your network".into())],
             false => Vec::new(),
         },
+        brief: None,
     }
 }
 
@@ -252,4 +253,161 @@ fn the_longest_place_has_room() {
         seen += 1;
     }
     assert!(seen >= 2);
+}
+
+/// The briefing: as much as there is room for, the rest behind a button, which leaves the other
+/// buttons where they are and the keys at the one they were at.
+#[test]
+fn a_briefing_is_read_a_leaf_at_a_time() {
+    let font = Font::new();
+    let with = |told: Option<Told>, full: bool| {
+        let mut view = lobby(full);
+        if let View::Lobby {
+            rows,
+            addresses,
+            brief,
+            turns,
+            ..
+        } = &mut view
+        {
+            if full {
+                // (A campaign's four.)
+                rows.extend(vec![rows[0].clone(); 2]);
+                addresses.extend(vec![addresses[0].clone(); 2]);
+            }
+            *turns = false;
+            *brief = told.map(Rc::new);
+        }
+        view
+    };
+    let words = |n: usize| {
+        vec!["INTELLIGENCE REPORTS HAVE INDICATED "
+            .repeat(n)
+            .trim()
+            .to_string()]
+    };
+    let none = || Told::default();
+    let long = || Told::new(7, &[words(2), words(30)].concat(), &font);
+    assert!(long().lines.iter().all(|l| font.width(l, TOLD) <= INNER));
+    assert_eq!(long().lines[2], "");
+    for full in [false, true] {
+        let mut p = at_page(Page::Door);
+        p.turned(&with(Some(none()), full));
+        let first = match full {
+            true => Act::Begin,
+            false => Act::Ready,
+        };
+        let place = at(&p, &with(Some(none()), full), Press::Act(first));
+        // It comes: nothing moves, and Enter is what it was.
+        let view = with(Some(long()), full);
+        p.turned(&view);
+        assert_eq!(at(&p, &view, Press::Act(first)), place);
+        assert_eq!(p.key(Key::Take, &view), Some(first));
+        let (panel, _) = p.lay(WIN, &view);
+        assert!(panel.h <= 600.0, "{}", panel.h);
+        // All of it, leaf by leaf, and the first again.
+        let read = |p: &Panel| {
+            let (_, all) = p.lay(WIN, &view);
+            let is = |w: &(What, R)| match &w.0 {
+                What::Words(t, px, _) if *px == TOLD => Some(t.clone()),
+                _ => None,
+            };
+            all.iter().filter_map(is).collect::<Vec<_>>()
+        };
+        let (start, mut all) = (read(&p), read(&p));
+        loop {
+            let more = at(&p, &view, Press::More);
+            assert_eq!(p.press(more, WIN, &view), None);
+            match read(&p) {
+                r if r == start => break,
+                r => all.extend(r),
+            }
+        }
+        assert_eq!(all, long().lines);
+        // Another mission's begins at its beginning.
+        p.leaf = 1;
+        let other = Told {
+            mission: 8,
+            ..long()
+        };
+        p.turned(&with(Some(other), full));
+        assert_eq!(p.leaf, 0);
+    }
+    // What fits has no button.
+    let short = with(Some(Told::new(7, &words(2), &font)), false);
+    let (_, all) = at_page(Page::Door).lay(WIN, &short);
+    assert!(all.iter().all(|w| w.0.press() != Some(Press::More)));
+}
+
+/// What comes and goes in the lobby by itself does not put the keys at another button: Enter
+/// does what it would have done, and never leaves the lobby unasked.
+#[test]
+fn the_keys_stay_at_their_button_whatever_comes_and_goes() {
+    let font = Font::new();
+    let with = |host: bool, words: usize, ways: usize| {
+        let mut view = lobby(host);
+        if let View::Lobby {
+            brief,
+            turns,
+            addresses,
+            ..
+        } = &mut view
+        {
+            *turns = false;
+            addresses.resize(ways, ("192.168.1.2".into(), "On your network".into()));
+            let words = vec!["WORD ".repeat(words).trim().to_string()];
+            *brief = Some(Rc::new(Told::new(7, &words, &font)));
+        }
+        view
+    };
+    // At More, and the other goes from the mission.
+    let mut p = at_page(Page::Door);
+    p.turned(&with(false, 900, 0));
+    (0..3).for_each(|_| {
+        p.key(Key::Next, &with(false, 900, 0));
+    });
+    assert_eq!(p.key(Key::Take, &with(false, 900, 0)), None);
+    assert_eq!(p.leaf, 1);
+    let mut before = p.clone();
+    p.turned(&with(false, 1, 0));
+    assert_eq!(p.key(Key::Take, &with(false, 1, 0)), Some(Act::Ready));
+    // (The key may come before it is told.)
+    let took = before.key(Key::Take, &with(false, 1, 0));
+    assert_eq!(took, Some(Act::Ready));
+    // The router has answered: an address more, with a button before all others.
+    let mut p = at_page(Page::Door);
+    p.turned(&with(true, 1, 1));
+    p.key(Key::Next, &with(true, 1, 1));
+    p.turned(&with(true, 1, 2));
+    assert_eq!(p.key(Key::Take, &with(true, 1, 2)), Some(Act::Team));
+}
+
+/// In a window smaller than it is made for the briefing makes room: every button can be seen.
+#[test]
+fn the_buttons_are_in_a_small_window_too() {
+    let font = Font::new();
+    let mut view = lobby(false);
+    if let View::Lobby { brief, turns, .. } = &mut view {
+        let words = vec!["INTELLIGENCE REPORTS ".repeat(60).trim().to_string()];
+        (*turns, *brief) = (false, Some(Rc::new(Told::new(7, &words, &font))));
+    }
+    for win in [
+        (640, 350),
+        (640, 400),
+        (800, 480),
+        (960, 600),
+        (1280, 800),
+        (2560, 1440),
+    ] {
+        let (panel, all) = at_page(Page::Door).lay(win, &view);
+        assert!(panel.h <= win.1 as f32, "{win:?}: {}", panel.h);
+        // And every line is as wide as it was cut for.
+        let u = unit(win);
+        for (what, r) in &all {
+            if let What::Words(t, px, _) = what {
+                let room = panel.x + panel.w - 20.0 * u - r.x;
+                assert_eq!(&fitted(&font, t, px * u, room), t, "{win:?}");
+            }
+        }
+    }
 }
