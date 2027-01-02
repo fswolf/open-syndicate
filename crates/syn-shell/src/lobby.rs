@@ -665,8 +665,11 @@ impl Panel {
                     round_box(buf, w, dot, 6.0 * u, row.colour);
                     words(buf, r.x + 30.0 * u, mid, 15.0, colour::TEXT, &row.name);
                     let c = if row.good { GOOD } else { colour::DIM };
-                    let x = r.x + r.w - 10.0 * u - font.width(&row.note, 13.0 * u);
-                    words(buf, x, mid, 13.0, c, &row.note);
+                    // (What does not fit beside the name is cut short, not written over it.)
+                    let room = r.w - 52.0 * u - font.width(&row.name, 15.0 * u);
+                    let note = fitted(font, &row.note, 13.0 * u, room);
+                    let x = r.x + r.w - 10.0 * u - font.width(&note, 13.0 * u);
+                    words(buf, x, mid, 13.0, c, &note);
                 }
             }
         }

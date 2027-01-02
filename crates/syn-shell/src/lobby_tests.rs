@@ -222,3 +222,34 @@ fn it_is_drawn_whatever_the_window() {
         }
     }
 }
+
+/// The longest there is to say of a mission and of who looks at one, with a name as long as they
+/// come: all of it can be read.
+#[test]
+fn the_longest_place_has_room() {
+    let font = Font::new();
+    let mut view = lobby(false);
+    let name = "Alexander the Gr";
+    if let View::Lobby { rows, mission, .. } = &mut view {
+        *mission = "Northwest Territories (not accepted yet)".into();
+        rows[1].name = name.into();
+        rows[1].note = "agents 3 and 4  \u{00B7}  looking at Northwest Territories".into();
+    }
+    let (_, all) = at_page(Page::Door).lay(WIN, &view);
+    let View::Lobby { rows, .. } = &view else {
+        panic!()
+    };
+    let mut seen = 0;
+    for (what, r) in &all {
+        match what {
+            What::Middle(words, px, _) => assert!(font.width(words, *px) <= r.w, "{words}"),
+            What::Row(1) => {
+                let room = r.w - 52.0 - font.width(name, 15.0);
+                assert_eq!(fitted(&font, &rows[1].note, 13.0, room), rows[1].note);
+            }
+            _ => continue,
+        }
+        seen += 1;
+    }
+    assert!(seen >= 2);
+}

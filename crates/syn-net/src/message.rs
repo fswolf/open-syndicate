@@ -56,6 +56,8 @@ pub struct Someone {
     pub ready: bool,
     /// Not back in the lobby: with the agents still, between two of a campaign's missions.
     pub busy: bool,
+    /// The mission that one has on the screens there, not accepted yet; 0: none.
+    pub looks: u16,
     /// The connection is there.
     pub here: bool,
     /// The number played with, in the match.
@@ -106,6 +108,8 @@ pub enum Up {
     Ready(bool),
     /// Out of the lobby for a while, or back in it: nothing begins without this player.
     Busy(bool),
+    /// Out of the lobby, the mission one has gone to on the map: the others see it. 0: none.
+    Looks(u16),
     /// The hub's own player only: the mission, and to begin.
     Mission(u16),
     Begin,
@@ -274,6 +278,7 @@ fn put_lobby(p: &mut Put, l: &Lobby) {
         }
         p.u8(s.playing.unwrap_or(0xFF));
         p.u16(s.ping);
+        p.u16(s.looks);
     }
 }
 
@@ -297,6 +302,7 @@ fn lobby(g: &mut Get) -> Result<Lobby, Garbled> {
                 _ => return Err(Garbled),
             },
             ping: g.u16()?,
+            looks: g.u16()?,
         });
     }
     Ok(Lobby {
@@ -424,6 +430,10 @@ impl Up {
                 p.u8(12);
                 p.u8(*b as u8);
             }
+            Up::Looks(mission) => {
+                p.u8(13);
+                p.u16(*mission);
+            }
         }
         p.0
     }
@@ -488,6 +498,7 @@ impl Up {
                 deals: long(&mut g, DEALS)?,
             },
             12 => Up::Busy(g.flag()?),
+            13 => Up::Looks(g.u16()?),
             _ => return Err(Garbled),
         };
         g.end()?;
@@ -710,6 +721,7 @@ mod tests {
                 deals: vec![6; 8],
             },
             Up::Busy(true),
+            Up::Looks(17),
         ]
     }
 
@@ -724,6 +736,7 @@ mod tests {
                 host: true,
                 ready: false,
                 busy: true,
+                looks: 12,
                 here: true,
                 playing: Some(7),
                 ping: 45,

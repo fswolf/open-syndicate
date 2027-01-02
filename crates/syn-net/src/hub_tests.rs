@@ -636,3 +636,33 @@ fn a_campaigns_mission_is_over_when_its_owner_is_out() {
     let all = begins(&downs);
     assert_eq!((all[0].mission, all[0].names.len()), (8, 2));
 }
+
+#[test]
+fn the_mission_one_has_gone_to_is_in_the_lobby_while_one_is_out_of_it() {
+    let mut h = together(2);
+    let looks = |h: &mut Hub, who: &str| {
+        let downs = sent_to(h, HOST);
+        let Some(Down::Lobby(l)) = downs.last() else {
+            panic!()
+        };
+        l.people.iter().find(|p| p.name == who).unwrap().looks
+    };
+    // In the lobby one has none.
+    sent_to(&mut h, HOST);
+    h.heard(2, &Up::Looks(9).bytes(), ms(1));
+    assert!(sent_to(&mut h, HOST).is_empty());
+    h.heard(2, &Up::Busy(true).bytes(), ms(2));
+    h.heard(2, &Up::Looks(9).bytes(), ms(3));
+    assert_eq!(looks(&mut h, "Guest"), 9);
+    // Said again it is not news; another one is.
+    h.heard(2, &Up::Looks(9).bytes(), ms(4));
+    assert!(sent_to(&mut h, HOST).is_empty());
+    h.heard(2, &Up::Looks(4).bytes(), ms(5));
+    assert_eq!(looks(&mut h, "Guest"), 4);
+    // The host's too; and back in the lobby it is gone.
+    h.heard(HOST, &Up::Busy(true).bytes(), ms(6));
+    h.heard(HOST, &Up::Looks(2).bytes(), ms(7));
+    assert_eq!(looks(&mut h, "Host"), 2);
+    h.heard(2, &Up::Busy(false).bytes(), ms(8));
+    assert_eq!(looks(&mut h, "Guest"), 0);
+}

@@ -25,7 +25,7 @@
 > **No game data is included.** You need your own copy of Syndicate. Open Syndicate replaces the
 > game's program, not its world: every map, agent, sound and briefing comes from your copy.
 
-> **0.9.0 is an early test release.** The whole game is in, and its rules have been checked at length
+> **0.9.1 is an early test release.** The whole game is in, and its rules have been checked at length
 > against the original, but few people have played it through yet, and the Windows and macOS builds
 > have been compiled but not played. Save often, and please [report what goes wrong](../../issues).
 
@@ -155,7 +155,8 @@ for two players, one each for four.
 1. The host presses **Choose mission** first, and loads a campaign or begins one on the main menu. **Esc** there
    leads back to the lobby.
 2. From then on any of you can **Choose mission**: the map, the briefing, the team, and **ACCEPT** makes it the
-   next one for everybody. If two of you choose, the last **ACCEPT** counts.
+   next one for everybody. If two of you choose, the last **ACCEPT** counts. While one of you is at a mission's
+   briefing or its team, the others' lobby says which one that is.
 3. **Your agents** in the lobby is where each of you equips their own: mods, weapons, reloads, or another agent
    from the roster in the place of one of yours. **RESEARCH** is there too. Nobody can touch another player's agents, the
    host included, but you can drag a weapon onto a partner's to hand it over. An agent left at home
@@ -431,7 +432,7 @@ cargo run --release -p syn-game -- ~/Games/syndicate   # or give it the folder
 Without sound: `cargo run --release -p syn-game --no-default-features`.
 
 **Packages.** Every push to `main` builds the Linux, Windows and macOS packages on GitHub Actions
-(download them from the run's page), and pushing a tag like `v0.9.0` publishes them as a release.
+(download them from the run's page), and pushing a tag like `v0.9.1` publishes them as a release.
 To make them on your own Linux machine:
 
 ```sh

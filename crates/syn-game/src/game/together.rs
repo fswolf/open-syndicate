@@ -298,9 +298,21 @@ impl Game {
         let Some(s) = self.shared() else { return };
         let (hosted, hand, (seen, was), next) = (s.hosted, s.hand, s.seen, s.next);
         let (seat, playing) = (self.seat(), self.mission.is_some());
+        // The mission gone to on the map, with its briefing or the team before one: the others
+        // see which, before it is accepted. (Research is gone to from there, and come back from.)
+        let mission = self.menu.game.mission;
+        let gone_to = match self.menu.screen() {
+            Screen::Brief | Screen::Team if hand != Some(Hand::Agents) => Some(mission),
+            Screen::Research => None,
+            _ => Some(0),
+        };
         let Some(n) = &mut self.network else { return };
         let Some(p) = &mut n.party else { return };
-        p.client.busy(!n.panel.open && !playing);
+        let out = !n.panel.open && !playing;
+        p.client.busy(out);
+        if let Some(mission) = gone_to.filter(|_| out) {
+            p.client.looks(mission);
+        }
         if hosted {
             self.take_in();
             self.wait_no_more();

@@ -827,6 +827,56 @@ fn the_guest_chooses_the_mission() {
     }
 }
 
+/// The mission one has gone to on the map is in the other's lobby before it is accepted, whoever
+/// of the two it is; and no longer once one has left it.
+#[test]
+fn a_mission_gone_to_is_seen_in_the_lobby_before_it_is_accepted() {
+    let Some((mut a, mut b)) = two() else { return };
+    a.act(Act::Choose);
+    until(&mut [&mut a, &mut b], "a campaign", |g| {
+        buttons(g[1]).contains(&Act::Choose)
+    });
+    let all = &mut [&mut *a, &mut *b];
+    assert_eq!(mission(all[1]), "Not chosen yet");
+    // Ann, whose campaign it is, at the team's screen on the way to a mission: Bob's lobby has it.
+    let (campaign, there) = gone_to(all[0]);
+    let looks = format!("{there} (not accepted yet)");
+    all[0].come_in(Entry::Team, campaign);
+    until(all, "the team", |g| shown(g[0], Screen::Team));
+    until(all, "him told", |g| mission(g[1]) == looks);
+    assert!(notes(all[1])[0].ends_with(&format!("looking at {there}")));
+    // At the main menu again she has none before her.
+    let campaign = all[0].menu.game.clone();
+    all[0].come_in(Entry::Menu, campaign);
+    until(all, "the main menu", |g| shown(g[0], Screen::MainMenu));
+    until(all, "him told", |g| mission(g[1]) == "Not chosen yet");
+    assert!(notes(all[1])[0].ends_with("getting ready"));
+    // Bob at the map: nothing yet. At the briefing: Ann, at her menu, is told, and her lobby
+    // has it.
+    all[1].act(Act::Choose);
+    until(all, "the map", |g| shown(g[1], Screen::Map));
+    pass(all);
+    assert!(!line(all[0]).contains("looking"));
+    press(all, 1, BRIEF);
+    until(all, "the briefing", |g| shown(g[1], Screen::Brief));
+    assert_eq!(parcel::place(all[1].menu.game.mission).unwrap(), there);
+    until(all, "her told", |g| {
+        line(g[0]) == format!("Bob is looking at {there}.")
+    });
+    tap(all[0], ESCAPE);
+    assert!(open(all[0]));
+    until(all, "her lobby", |g| mission(g[0]) == looks);
+    assert!(notes(all[0])[1].ends_with(&format!("looking at {there}")));
+    // On to the team it stays; accepted, it is the one chosen and no more than that.
+    tap(all[1], ENTER);
+    until(all, "the team", |g| shown(g[1], Screen::Team));
+    pass(all);
+    assert_eq!(mission(all[0]), looks);
+    tap(all[1], ENTER);
+    until(all, "it chosen", |g| g.iter().all(|g| mission(g) == there));
+    assert!(notes(all[0])[1].ends_with("not ready"));
+}
+
 /// In *American Revolt* it is the same, and so it is after a mission: from the debriefing to the
 /// lobby, with nothing begun before.
 #[test]

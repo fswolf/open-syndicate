@@ -2572,6 +2572,11 @@ is in one module now, `syn_menu::deal`, with a word for each (`Deal`); the scree
   at home makes nobody's agent another's (`together::deal`; before, those who came were dealt out anew). A place nobody fills is open to all. A thing can
   be handed to another's agent, as the mouse carries it.
 * **Begin** waits until everybody is back in the lobby (`Someone::busy`), from the debriefing as well.
+* **The mission somebody has gone to**, out of the lobby and not accepted yet, is in the others' lobby (protocol 8): `Up::Looks` says
+  which mission the briefing or the team's screen is of (0 on the map, and back in the lobby; not with one's own agents alone, and the
+  research gone to from the team changes nothing), the hub keeps it with `busy` (`Someone::looks`), and the lobby has "looking at
+  <place>" in that player's row and, with no mission chosen, "<place> (not accepted yet)" for the mission, if all who look are at the same
+  one. Who is out of the lobby too is told in the line over the screens. ACCEPT is what chooses, as before.
 
 Who walks out of a match that is not decided still has COMPLETED in the debriefing, and the pictures of a mission won: that is the original's
 (AR 0x25010).

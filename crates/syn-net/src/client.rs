@@ -92,8 +92,9 @@ pub struct Client {
     done: u32,
     /// Its owner's: what the others have done, to be done and shared (`share`).
     pub deals: VecDeque<Deals>,
-    /// Out of the lobby, as the hub was last told.
+    /// Out of the lobby, as the hub was last told; and the mission gone to there.
     busy: bool,
+    looks: u16,
     /// What the hub calls this player.
     name: String,
     /// Orders to send with the next look.
@@ -208,6 +209,7 @@ impl Client {
             done: 0,
             deals: VecDeque::new(),
             busy: false,
+            looks: 0,
             name: String::new(),
             orders: Vec::new(),
         }
@@ -237,8 +239,18 @@ impl Client {
     /// Whether this player is out of the lobby: nothing begins until all are back.
     pub fn busy(&mut self, busy: bool) {
         if self.busy != busy {
-            self.busy = busy;
+            // (Back in the lobby one has no mission before one: the hub forgets it too.)
+            (self.busy, self.looks) = (busy, 0);
             self.say(Up::Busy(busy));
+        }
+    }
+    /// Out of the lobby: the mission this player has gone to on the map, for the others to see
+    /// before it is accepted. 0: none.
+    pub fn looks(&mut self, mission: u16) {
+        let mission = if self.busy { mission } else { 0 };
+        if self.looks != mission {
+            self.looks = mission;
+            self.say(Up::Looks(mission));
         }
     }
 
@@ -412,6 +424,7 @@ impl Client {
                 self.pending.clear();
                 if self.busy {
                     self.say(Up::Busy(true));
+                    self.say(Up::Looks(self.looks));
                 }
                 // The match went on too long without.
                 if self.me().is_some_and(|p| p.playing.is_none()) {

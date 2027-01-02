@@ -38,6 +38,8 @@ struct Person {
     ready: bool,
     /// Out of the lobby, with the agents.
     busy: bool,
+    /// The mission gone to there.
+    looks: u16,
     /// The number of the last of this player's doings that is in the campaign.
     dealt: u32,
     ping: u16,
@@ -148,6 +150,7 @@ impl Hub {
             host: p.token == self.host_token,
             ready: p.ready,
             busy: p.busy,
+            looks: p.looks,
             here: p.peer.is_some(),
             playing: p.playing.map(|n| n as u8),
             ping: p.ping,
@@ -231,13 +234,22 @@ impl Hub {
             Up::Busy(busy) if self.offer.played.together => {
                 let p = &mut self.people[n];
                 (p.busy, p.ready) = (busy, p.ready && !busy);
+                p.looks = if busy { p.looks } else { 0 };
                 self.tell_lobby();
+            }
+            // (And which mission one has gone to there.)
+            Up::Looks(mission) if self.offer.played.together => {
+                let p = &mut self.people[n];
+                let looks = if p.busy { mission } else { 0 };
+                if std::mem::replace(&mut p.looks, looks) != looks {
+                    self.tell_lobby();
+                }
             }
             Up::Begin if host && self.playing.is_none() => {
                 self.begins = Some(now);
                 self.begin(now);
             }
-            Up::Mission(_) | Up::Begin | Up::Busy(_) => {}
+            Up::Mission(_) | Up::Begin | Up::Busy(_) | Up::Looks(_) => {}
             Up::Campaign(_) | Up::Change { .. } | Up::Deals { .. } => {}
             Up::Played {
                 game: g,
@@ -315,6 +327,7 @@ impl Hub {
                     company: None,
                     ready: false,
                     busy: false,
+                    looks: 0,
                     dealt: 0,
                     ping: 0,
                     heard: now,
@@ -464,7 +477,7 @@ impl Hub {
         }
         for (n, p) in self.people.iter_mut().enumerate() {
             (p.playing, p.loaded, p.ready, p.astray) = (Some(n), false, false, 0);
-            p.busy = false;
+            (p.busy, p.looks) = (false, 0);
             p.waiting.clear();
         }
         self.playing = Some(Match {

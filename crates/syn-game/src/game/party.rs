@@ -129,6 +129,15 @@ impl Party {
             let new = now.people.iter().find(came);
             said = new.map(|p| format!("{} has joined.", p.name)).or(said);
         }
+        // (A mission somebody else has gone to on the map, out of the lobby: it is said here,
+        // and to who is out of it too.)
+        for p in &now.people {
+            let was = of(&self.before, &p.name).map_or(0, |b| b.looks);
+            let other = Some(&p.name) != me.as_ref() && p.looks != now.mission;
+            if let Some(place) = parcel::place(p.looks).filter(|_| other && was != p.looks) {
+                said = Some(format!("{} is looking at {place}.", p.name));
+            }
+        }
         let chosen = self.together() && self.before.mission != now.mission && now.mission != 0;
         if chosen && !now.on && !self.before.people.is_empty() {
             let place = parcel::place(now.mission).unwrap_or_default();
@@ -311,9 +320,21 @@ impl Party {
         match (self.together(), lobby.on, lobby.mission) {
             (false, _, n) => format!("Level {} of {MISSIONS}", n.wrapping_sub(FIRST - 1)),
             (true, true, _) => "Being played".to_string(),
-            (true, false, 0) => "Not chosen yet".to_string(),
+            // (Somebody out of the lobby has one before them; whose row says who it is.)
+            (true, false, 0) => match self.looking() {
+                Some(place) => format!("{place} (not accepted yet)"),
+                None => "Not chosen yet".to_string(),
+            },
             (true, false, n) => parcel::place(n).unwrap_or_default(),
         }
+    }
+
+    /// The mission that is before those out of the lobby, if it is one and the same.
+    fn looking(&self) -> Option<String> {
+        let people = self.client.lobby.people.iter();
+        let mut all = people.filter(|p| p.busy && p.here && p.looks != 0);
+        let one = all.next()?.looks;
+        all.all(|p| p.looks == one).then(|| parcel::place(one))?
     }
 
     fn buttons(&self, me: &Someone) -> Vec<(Act, &'static str)> {
@@ -396,17 +417,25 @@ impl Drop for Party {
 }
 
 fn note(p: &Someone, together: bool, agents: Option<String>) -> String {
+    // (Out of the lobby, and gone to a mission on the map: which.)
+    let looks = Some(p.looks).filter(|&n| p.busy && n != 0);
+    let looks = looks.and_then(parcel::place);
     let stands = match p {
-        p if !p.here => "connection gone",
-        p if p.playing.is_some() && together => "in the mission",
-        p if p.playing.is_some() => "in the match",
-        p if p.busy => "getting ready",
-        p if p.host => "hosting",
-        p if p.ready => "ready",
-        _ => "not ready",
+        p if !p.here => "connection gone".to_string(),
+        p if p.playing.is_some() && together => "in the mission".to_string(),
+        p if p.playing.is_some() => "in the match".to_string(),
+        p if p.busy => match &looks {
+            Some(place) => format!("looking at {place}"),
+            None => "getting ready".to_string(),
+        },
+        p if p.host => "hosting".to_string(),
+        p if p.ready => "ready".to_string(),
+        _ => "not ready".to_string(),
     };
-    let ping = (!p.host && p.ping != 0 && p.here).then(|| format!("{} ms", p.ping));
-    let all = [ping, agents, Some(stands.to_string())];
+    // (There is no room for all of it: who looks at a mission is without the ping.)
+    let ping = !p.host && p.ping != 0 && p.here && looks.is_none();
+    let ping = ping.then(|| format!("{} ms", p.ping));
+    let all = [ping, agents, Some(stands)];
     all.into_iter()
         .flatten()
         .collect::<Vec<_>>()
